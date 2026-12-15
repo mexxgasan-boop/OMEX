@@ -101,7 +101,7 @@ def finish(fr, fidx):
     g = GRAIN[fidx % 6]
     g = cv2.resize(np.roll(g, (fidx * 37) % 200, axis=1), (W, H), interpolation=cv2.INTER_LINEAR)
     Y = fr @ LUMA / 255.0
-    amp = 2.4 * (1.0 - np.abs(Y - 0.4) * 1.2).clip(0.25, 1.0)
+    amp = 1.8 * (1.0 - np.abs(Y - 0.4) * 1.2).clip(0.25, 1.0)
     fr += (g * amp)[..., None]
     return fr
 

@@ -76,16 +76,61 @@ def _base_grid():
     return _grid
 
 
+_motion = None
+
+
+def motion():
+    """Средняя межкадровая разница (0–255) для пар i→i+1: где поток ненадёжен."""
+    global _motion
+    if _motion is None:
+        f = frames()
+        sm = np.stack([cv2.resize(cv2.cvtColor(np.ascontiguousarray(f[i]), cv2.COLOR_RGB2GRAY), (135, 240),
+                                  interpolation=cv2.INTER_AREA) for i in range(NSRC)]).astype(np.float32)
+        _motion = np.abs(np.diff(sm, axis=0)).mean(axis=(1, 2))
+    return _motion
+
+
+_cuts = None
+# выше этого порога межкадровой разницы поток не используется (смешивание кадров)
+MOTION_BLEND = float(os.environ.get("QX_MBLEND", "20"))
+
+
+def source_cuts():
+    """Индексы i, где между кадрами i и i+1 в исходнике жёсткая склейка/вспышка."""
+    global _cuts
+    if _cuts is None:
+        _cuts = np.where(motion() > 25.0)[0]
+    return _cuts
+
+
+def segment(pos):
+    """Границы (lo, hi) непрерывного плана исходника, которому принадлежит floor(pos)."""
+    i = int(np.clip(np.floor(pos), 0, NSRC - 1))
+    c = source_cuts()
+    before = c[c < i]
+    after = c[c >= i]
+    lo = int(before[-1]) + 1 if len(before) else 0
+    hi = int(after[0]) if len(after) else NSRC - 1
+    return lo, hi
+
+
 def frame_at(pos):
-    """Кадр исходника в дробной позиции pos (интерполяция оптическим потоком)."""
+    """Кадр исходника в дробной позиции pos (интерполяция оптическим потоком).
+    Позиция не выходит за границы своего плана: соседний план исходника не просвечивает."""
     f = frames()
     pos = float(np.clip(pos, 0, NSRC - 1))
+    lo, hi = segment(pos)
+    pos = float(np.clip(pos, lo, hi))
     i = int(np.floor(pos))
     t = pos - i
     if t < 0.02 or i >= NSRC - 1:
         return np.ascontiguousarray(f[i]).astype(np.float32)
     if t > 0.98:
         return np.ascontiguousarray(f[i + 1]).astype(np.float32)
+    if motion()[i] > MOTION_BLEND:
+        # быстрое движение / смаз: поток срывается → мягкое смешивание (естественный motion blur)
+        return (np.ascontiguousarray(f[i]).astype(np.float32) * (1 - t) +
+                np.ascontiguousarray(f[i + 1]).astype(np.float32) * t)
     f01 = _flow(i, i + 1)
     f10 = _flow(i + 1, i)
     xs, ys = _base_grid()
@@ -109,9 +154,10 @@ def frame_blur(pos, speed):
     n = int(min(5, max(1, round(speed))))
     if n <= 1:
         return frame_at(pos)
+    lo, hi = segment(pos)
     acc = np.zeros((H, W, 3), np.float32)
     for k in range(n):
-        acc += np.ascontiguousarray(frames()[int(np.clip(round(pos - speed / 2 + speed * k / n), 0, NSRC - 1))]).astype(np.float32)
+        acc += np.ascontiguousarray(frames()[int(np.clip(round(pos - speed / 2 + speed * k / n), lo, hi))]).astype(np.float32)
     return acc / n
 
 
