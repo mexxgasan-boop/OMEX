@@ -1,0 +1,4 @@
+__pycache__/
+*.pyc
+qx65/output/*.wav
+qx65/output/*_master.mp4
