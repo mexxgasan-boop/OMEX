@@ -26,8 +26,14 @@ mkdir -p $QX_WORK && cd src
 python3 music.py                      # оригинальная музыка → $QX_WORK/audio/music.wav
 python3 sfx.py                        # звуковые эффекты  → $QX_WORK/audio/sfx.wav
 python3 render.py video $QX_WORK/video.mp4 --workers 4   # видеоряд (~15 мин на 4 ядрах)
-python3 mix.py $QX_WORK/video.mp4 ../output/QX65_review.mp4 [--vo ПАПКА_С_s1-s8] [--music ТРЕК]
+python3 mix.py $QX_WORK/video.mp4 $QX_WORK/master.mp4 [--vo ПАПКА_С_s1-s8] [--music ТРЕК]
+python3 qc.py $QX_WORK/master.mp4 $QX_WORK/qc   # рывки/мерцание, листы склеек, громкость
 python3 render.py stills 6.6 48.9     # контрольные кадры в PNG
+
+# версия для публикации (H.264 High, 2 прохода, 7,5 Мбит/с — укладывается в 100 МБ)
+X="-c:v libx264 -preset slow -b:v 7500k -maxrate 12M -bufsize 15M -profile:v high -level 4.2 -pix_fmt yuv420p"
+ffmpeg -y -i $QX_WORK/master.mp4 $X -pass 1 -an -f mp4 /dev/null
+ffmpeg -y -i $QX_WORK/master.mp4 $X -pass 2 -c:a copy -movflags +faststart ../output/QX65_review_2026_9x16.mp4
 ```
 
 ## Как устроено
