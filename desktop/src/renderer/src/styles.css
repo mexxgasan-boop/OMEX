@@ -1,0 +1,111 @@
+@import 'tailwindcss';
+@import '@fontsource-variable/inter';
+
+/* Почти чёрный фон, тёмно-серые панели и один сине-фиолетовый акцент (раздел 3 ТЗ).
+   Цвет фона повторяется в src/main/window.ts. */
+@theme {
+  --font-sans: 'Inter Variable', 'Segoe UI', sans-serif;
+
+  --color-*: initial;
+  --color-white: #ffffff;
+  --color-canvas: #0b0b0e;
+  --color-panel: #131318;
+  --color-raised: #1c1c23;
+  --color-line: #282832;
+  --color-line-strong: #3a3a47;
+
+  --color-ink: #f3f3f6;
+  --color-muted: #a6a6b5;
+  --color-faint: #828293;
+
+  --color-accent: #6354ec;
+  --color-accent-hover: #6c5ef0;
+  --color-accent-soft: #1f1c3b;
+  --color-accent-ink: #b3aaff;
+
+  /* Состояния. Цвет всегда сопровождается значком и текстом. */
+  --color-good: #34b36f;
+  --color-warning: #e2a93b;
+  --color-critical: #ec5d57;
+  --color-critical-soft: #351a1c;
+
+  --text-2xs: 0.6875rem;
+  --text-2xs--line-height: 1rem;
+
+  --animate-fade: fade 140ms ease-out;
+  --animate-saved: saved 2.4s ease-in-out forwards;
+
+  @keyframes fade {
+    from {
+      opacity: 0;
+    }
+  }
+
+  @keyframes saved {
+    0%,
+    100% {
+      opacity: 0;
+    }
+    8%,
+    75% {
+      opacity: 1;
+    }
+  }
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    overflow: hidden;
+    background: var(--color-canvas);
+    color: var(--color-ink);
+    font-size: 0.8125rem;
+    line-height: 1.25rem;
+    font-feature-settings: 'cv05', 'cv08';
+    -webkit-font-smoothing: antialiased;
+    user-select: none;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-accent-hover);
+    outline-offset: 2px;
+  }
+
+  button:not(:disabled) {
+    cursor: pointer;
+  }
+}
+
+/* За эти области окно перетаскивается, как за обычный заголовок. */
+@utility window-drag {
+  -webkit-app-region: drag;
+}
+
+@utility window-no-drag {
+  -webkit-app-region: no-drag;
+}
+
+@utility scroll-area {
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-line-strong) transparent;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  /* Появление и исчезновение без движения остаются: по ним видно, что изменение сохранено. */
+  .animate-spin {
+    animation-duration: 4s !important;
+  }
+
+  *,
+  ::before,
+  ::after {
+    transition-duration: 1ms !important;
+  }
+}

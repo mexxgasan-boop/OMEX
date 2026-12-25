@@ -1,0 +1,104 @@
+import { MessagesSquare, Radio, Upload } from 'lucide-react'
+import { useTranslation } from 'react-i18next'
+import { api } from '../../api/client'
+import { describeError } from '../../i18n/errors'
+import { useFormat } from '../../i18n/format'
+import { BackendGate } from '../../shell/backend-gate'
+import { Page } from '../../shell/page'
+import { useLoaded } from '../../state/use-loaded'
+import { Button } from '../../ui/button'
+import { Message } from '../../ui/message'
+import { SystemChecks } from '../system-checks'
+import { RecentList } from './recent-list'
+import { StartCard } from './start-card'
+import { StatTile } from './stat-tile'
+
+const loadDashboard = () => api((client) => client.GET('/api/dashboard'))
+
+export function HomePage() {
+  const { t } = useTranslation()
+  return (
+    <Page title={t('nav.home')}>
+      <div className="flex max-w-7xl flex-col gap-6">
+        <section aria-label={t('home.start')} className="grid grid-cols-[2fr_1fr_1fr] gap-4">
+          <StartCard
+            icon={Upload}
+            title={t('home.upload.title')}
+            text={t('home.upload.text')}
+            stage={2}
+            large
+          />
+          <StartCard
+            icon={MessagesSquare}
+            title={t('home.twitch.title')}
+            text={t('home.twitch.text')}
+            stage={7}
+          />
+          <StartCard icon={Radio} title={t('home.live.title')} text={t('home.live.text')} stage={8} />
+        </section>
+        <BackendGate>
+          <Overview />
+        </BackendGate>
+      </div>
+    </Page>
+  )
+}
+
+function Overview() {
+  const { t } = useTranslation()
+  const format = useFormat()
+  const { data, error, reload } = useLoaded(loadDashboard)
+  if (error && !data) {
+    return (
+      <Message
+        level="error"
+        label={t('checks.state.error')}
+        action={<Button onClick={() => void reload()}>{t('common.retry')}</Button>}
+      >
+        {describeError(t, error)}
+      </Message>
+    )
+  }
+  const count = (value: number | undefined) => (value === undefined ? null : format.number(value))
+
+  return (
+    <>
+      <section aria-label={t('home.stats')} className="grid grid-cols-4 gap-4">
+        <StatTile label={t('home.clipsFound')} value={count(data?.clips_found)} />
+        <StatTile label={t('home.clipsReady')} value={count(data?.clips_ready)} />
+        <StatTile label={t('home.analyzed')} value={data ? format.duration(data.analyzed_ms) : null} />
+        <StatTile label={t('home.exported')} value={count(data?.exports_completed)} />
+      </section>
+      <div className="grid grid-cols-2 items-start gap-4">
+        <div className="flex flex-col gap-4">
+          <RecentList
+            title={t('home.recentProjects')}
+            aside={
+              data && (
+                <span className="text-xs text-muted">
+                  {data.active_jobs ? t('home.jobs', { count: data.active_jobs }) : t('home.idle')}
+                </span>
+              )
+            }
+            empty={t('home.noProjects')}
+            rows={data?.recent_projects.map(({ id, name, updated_at, clips }) => ({
+              id,
+              name,
+              details: `${t('home.clips', { count: clips })} · ${format.date(updated_at)}`,
+            }))}
+          />
+          <RecentList
+            title={t('home.recentExports')}
+            empty={t('home.noExports')}
+            rows={data?.recent_exports.map(({ id, title, finished_at }) => ({
+              id,
+              name: title,
+              details: format.date(finished_at),
+            }))}
+          />
+        </div>
+        <SystemChecks />
+      </div>
+    </>
+  )
+}
