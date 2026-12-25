@@ -1,0 +1,167 @@
+"""Открытие базы: проверка целостности, резервная копия перед обновлением схемы, откат при сбое."""
+
+from __future__ import annotations
+
+import logging
+import sqlite3
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from alembic import command
+from alembic.config import Config
+from alembic.runtime.migration import MigrationContext
+from alembic.script import ScriptDirectory
+from sqlalchemy import URL, Connection, Engine, create_engine, event, inspect
+from sqlalchemy.exc import DatabaseError, OperationalError
+from sqlalchemy.orm import Session, sessionmaker
+
+from mexedit.core.errors import StartupError
+
+log = logging.getLogger("mexedit.db")
+
+MIGRATIONS = Path(__file__).parent / "migrations"
+_BACKUPS_KEPT = 5
+_LOCK_WAIT_S = 10
+
+
+class Database:
+    def __init__(self, engine: Engine) -> None:
+        self.engine = engine
+        self._sessions = sessionmaker(engine, expire_on_commit=False)
+
+    @contextmanager
+    def session(self) -> Iterator[Session]:
+        """Одна единица работы: фиксируется при выходе, при исключении откатывается."""
+        with self._sessions.begin() as session:
+            yield session
+
+    def close(self) -> None:
+        self.engine.dispose()
+
+
+def open_database(path: Path, backups: Path, *, migrations: Path = MIGRATIONS) -> Database:
+    """Открывает базу и приводит схему к текущей версии. Данные при любом сбое остаются целы."""
+    is_new = not path.exists() or path.stat().st_size == 0
+    engine = _create_engine(path)
+    try:
+        with engine.connect() as connection:
+            if not is_new:
+                _check_integrity(connection, path)
+            backup = _upgrade(connection, path, backups, migrations, is_new=is_new)
+    except StartupError:
+        engine.dispose()
+        raise
+    except OperationalError as exc:
+        engine.dispose()
+        raise StartupError(
+            "database_unavailable", f"не удалось открыть базу: {exc.orig}", details={"path": str(path)}
+        ) from exc
+    except DatabaseError as exc:
+        engine.dispose()
+        raise _corrupted(path, str(exc.orig)) from exc
+    if backup:
+        log.info("Схема базы обновлена, копия прежней: %s", backup)
+        _drop_old_backups(backups)
+    return Database(engine)
+
+
+def _create_engine(path: Path) -> Engine:
+    engine = create_engine(
+        URL.create("sqlite", database=str(path)),
+        connect_args={"check_same_thread": False, "timeout": _LOCK_WAIT_S},
+    )
+
+    @event.listens_for(engine, "connect")
+    def configure(connection: Any, _record: Any) -> None:
+        with closing(connection.cursor()) as cursor:
+            # SQLite по умолчанию не проверяет внешние ключи.
+            cursor.execute("PRAGMA foreign_keys = ON")
+            # WAL позволяет читать базу во время записи: анализ не блокирует интерфейс.
+            cursor.execute("PRAGMA journal_mode = WAL")
+            cursor.execute("PRAGMA synchronous = NORMAL")
+
+    return engine
+
+
+def _check_integrity(connection: Connection, path: Path) -> None:
+    verdict = connection.exec_driver_sql("PRAGMA quick_check(1)").scalar()
+    if verdict != "ok":
+        raise _corrupted(path, str(verdict))
+
+
+def _corrupted(path: Path, reason: str) -> StartupError:
+    return StartupError(
+        "database_corrupted", f"база повреждена: {reason}", details={"path": str(path), "reason": reason}
+    )
+
+
+def _upgrade(
+    connection: Connection, path: Path, backups: Path, migrations: Path, *, is_new: bool
+) -> Path | None:
+    config = Config()
+    # Процент в пути (папка «100%») ConfigParser принял бы за подстановку.
+    config.set_main_option("script_location", str(migrations).replace("%", "%%"))
+    config.attributes["connection"] = connection
+
+    scripts = ScriptDirectory.from_config(config)
+    head = scripts.get_current_head()
+    current = MigrationContext.configure(connection).get_current_revision()
+    if current == head:
+        return None
+    if current is None and inspect(connection).get_table_names():
+        raise _corrupted(path, "нет сведений о версии схемы")
+    if current is not None and current not in {script.revision for script in scripts.walk_revisions()}:
+        raise StartupError(
+            "database_newer",
+            f"база создана более новой версией MEXEDIT (схема {current})",
+            details={"path": str(path), "schema": current},
+        )
+
+    # Чтение версии уже открыло транзакцию; миграции должны начать свою.
+    connection.rollback()
+    backup = None if is_new else _backup(path, backups, str(current))
+    try:
+        command.upgrade(config, "head")
+        connection.commit()
+    except Exception as exc:
+        log.exception("Обновление схемы %s -> %s не удалось", current, head)
+        connection.rollback()
+        if backup:
+            _restore(connection, backup)
+        raise StartupError(
+            "database_migration_failed",
+            f"не удалось обновить схему базы: {exc}",
+            details={"path": str(path), "backup": str(backup) if backup else None},
+        ) from exc
+    return backup
+
+
+def _backup(path: Path, backups: Path, revision: str) -> Path:
+    backups.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now().astimezone().strftime("%Y%m%d-%H%M%S-%f")
+    target = backups / f"mexedit-{stamp}-schema-{revision}.db"
+    # API резервного копирования учитывает ещё не перенесённый журнал WAL, простое копирование файла — нет.
+    with closing(sqlite3.connect(path)) as source, closing(sqlite3.connect(target)) as copy:
+        source.backup(copy)
+    return target
+
+
+def _restore(connection: Connection, backup: Path) -> None:
+    """Возвращает прежнее содержимое через то же API: файл базы открыт, и заменить его нельзя."""
+    raw = connection.connection.driver_connection
+    if not isinstance(raw, sqlite3.Connection):
+        raise TypeError("ожидалось соединение sqlite3")
+    with closing(sqlite3.connect(backup)) as source:
+        source.backup(raw)
+    log.warning("База восстановлена из копии %s", backup)
+
+
+def _drop_old_backups(backups: Path) -> None:
+    for old in sorted(backups.glob("mexedit-*.db"))[:-_BACKUPS_KEPT]:
+        try:
+            old.unlink()
+        except OSError as exc:
+            log.warning("Не удалось удалить старую копию %s: %s", old, exc)

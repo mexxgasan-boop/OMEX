@@ -1,0 +1,203 @@
+"""Настоящий процесс backend: рукопожатие, завершение, отказы при запуске."""
+
+from __future__ import annotations
+
+import http.client
+import json
+import secrets
+import subprocess
+import sys
+import time
+from contextlib import closing
+from pathlib import Path
+
+import psutil
+import pytest
+from websockets.exceptions import ConnectionClosed
+from websockets.sync.client import ClientConnection, connect
+
+from support import ORIGIN
+
+START_LIMIT_S = 60
+
+
+class Backend:
+    """Управляет процессом так же, как это делает Electron."""
+
+    def __init__(self, tmp_path: Path, **overrides: object) -> None:
+        self.token = secrets.token_urlsafe(32)
+        self.data_dir = tmp_path / "Данные 100%"
+        self.config = {
+            "token": self.token,
+            "data_dir": str(self.data_dir),
+            "videos_dir": str(tmp_path / "Видео"),
+            "allowed_origins": [ORIGIN],
+            **overrides,
+        }
+        self.process = subprocess.Popen(
+            [sys.executable, "-I", "-X", "utf8", "-m", "mexedit"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        self.port = 0
+
+    def write(self, line: bytes) -> None:
+        assert self.process.stdin
+        self.process.stdin.write(line + b"\n")
+        self.process.stdin.flush()
+
+    def start(self) -> dict:
+        self.write(json.dumps(self.config).encode())
+        assert self.process.stdout
+        line = self.process.stdout.readline()
+        assert line, self.process.stderr.read().decode()  # type: ignore[union-attr]
+        event = json.loads(line)
+        self.port = event.get("port", 0)
+        return event
+
+    def get(self, path: str, token: str | None = None) -> tuple[int, str]:
+        with closing(http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)) as connection:
+            connection.request("GET", path, headers={"Authorization": f"Bearer {token or self.token}"})
+            answer = connection.getresponse()
+            return answer.status, answer.read().decode()
+
+    def logs(self) -> str:
+        return "".join(p.read_text(encoding="utf-8") for p in (self.data_dir / "logs").iterdir())
+
+
+@pytest.fixture
+def launch_backend(tmp_path: Path):
+    started: list[Backend] = []
+
+    def launch(**overrides: object) -> Backend:
+        backend = Backend(tmp_path, **overrides)
+        started.append(backend)
+        return backend
+
+    yield launch
+    for backend in started:
+        if backend.process.poll() is None:
+            backend.process.kill()
+        backend.process.communicate()
+
+
+def test_handshake_then_shutdown_by_command(launch_backend):
+    backend = launch_backend()
+    ready = backend.start()
+    assert ready["event"] == "ready"
+    assert ready["pid"] == backend.process.pid
+    assert backend.get("/api/health")[0] == 200
+    assert backend.get("/api/health", token="w" * 43)[0] == 401
+
+    backend.write(b'{"cmd": "shutdown"}')
+    assert backend.process.wait(START_LIMIT_S) == 0
+    assert backend.process.stdout.read() == b"", "в канал управления не попадает ничего лишнего"
+    log = backend.logs()
+    assert "Завершение: команда Electron" in log
+    assert "Backend остановлен" in log
+    assert backend.token not in log
+
+
+def test_listens_only_on_this_computer(launch_backend):
+    backend = launch_backend()
+    backend.start()
+    addresses = {
+        c.laddr.ip
+        for c in psutil.Process(backend.process.pid).net_connections("inet")
+        if c.status == "LISTEN"
+    }
+    assert addresses == {"127.0.0.1"}
+
+
+def test_exits_when_electron_disappears(launch_backend):
+    """Электрон убит: команды не было, но канал закрыла операционная система."""
+    backend = launch_backend()
+    backend.start()
+    backend.process.stdin.close()
+    assert backend.process.wait(START_LIMIT_S) == 0
+    assert "Electron закрыл канал" in backend.logs()
+    backend.process.stdin = None
+
+
+def test_open_event_stream_does_not_block_shutdown(launch_backend):
+    backend = launch_backend()
+    backend.start()
+    headers = {"Authorization": f"Bearer {backend.token}"}
+    with connect(
+        f"ws://127.0.0.1:{backend.port}/api/events", additional_headers=headers, origin=ORIGIN
+    ) as socket:
+        assert json.loads(socket.recv(timeout=20))["type"] == "system.metrics"
+        started = time.monotonic()
+        backend.write(b'{"cmd": "shutdown"}')
+        assert backend.process.wait(START_LIMIT_S) == 0
+        assert time.monotonic() - started < 10
+        with pytest.raises(ConnectionClosed):
+            read_until_closed(socket)
+
+
+def read_until_closed(socket: ClientConnection) -> None:
+    while True:
+        socket.recv(timeout=5)
+
+
+def test_unknown_commands_are_ignored(launch_backend):
+    backend = launch_backend()
+    backend.start()
+    for line in (b"", b"garbage", b"[]", b'{"cmd": "format disk"}'):
+        backend.write(line)
+    time.sleep(0.5)
+    assert backend.get("/api/health")[0] == 200
+
+
+def test_settings_survive_restart_of_the_process(launch_backend, tmp_path):
+    first = launch_backend()
+    first.start()
+    with closing(http.client.HTTPConnection("127.0.0.1", first.port, timeout=30)) as connection:
+        body = json.dumps(
+            {"storage": {"exports_dir": str(tmp_path / "Готовое")}, "interface": {"language": "en"}}
+        )
+        headers = {"Authorization": f"Bearer {first.token}", "Content-Type": "application/json"}
+        connection.request("PATCH", "/api/settings", body, headers)
+        assert connection.getresponse().status == 200
+    first.process.kill()  # аварийное завершение сразу после изменения
+    first.process.wait()
+
+    second = launch_backend()
+    second.start()
+    values = json.loads(second.get("/api/settings")[1])["values"]
+    assert values["storage"]["exports_dir"] == str(tmp_path / "Готовое")
+    assert values["interface"]["language"] == "en"
+
+
+@pytest.mark.parametrize(
+    ("line", "problem"),
+    [(b"not json", "?"), (b"{}", "token"), (b'{"token": "short-secret"}', "token")],
+)
+def test_bad_launch_parameters_are_fatal_and_secret(launch_backend, line, problem):
+    backend = launch_backend()
+    backend.write(line)
+    event = json.loads(backend.process.stdout.readline())
+    assert (event["event"], event["code"]) == ("fatal", "bad_launch")
+    assert problem in event["message"]
+    assert "short-secret" not in json.dumps(event)
+    assert backend.process.wait(START_LIMIT_S) == 3
+
+
+def test_damaged_database_is_reported_to_electron(launch_backend):
+    backend = launch_backend()
+    backend.data_dir.mkdir(parents=True)
+    database = backend.data_dir / "mexedit.db"
+    database.write_bytes(b"broken" * 1000)
+    event = backend.start()
+    assert (event["event"], event["code"]) == ("fatal", "database_corrupted")
+    assert event["details"]["path"] == str(database)
+    assert backend.process.wait(START_LIMIT_S) == 3
+    assert database.read_bytes() == b"broken" * 1000
+    assert "database_corrupted" in backend.logs()
+
+
+def test_unusable_data_folder_is_reported(launch_backend, tmp_path):
+    (tmp_path / "занято").write_text("файл")
+    event = launch_backend(data_dir=str(tmp_path / "занято")).start()
+    assert (event["event"], event["code"]) == ("fatal", "data_dir_unavailable")
