@@ -1,0 +1,60 @@
+# Исследовательские проверки: локальный AI, захват экрана и кодирование на чистой Windows.
+# Запускается только при изменении самих проверок или вручную; на сборку приложения не влияет.
+name: Research (Windows)
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - research/windows-feasibility/**
+      - .github/workflows/research-windows.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: research-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: pwsh
+    working-directory: research/windows-feasibility
+
+env:
+  PYTHONUTF8: "1"
+
+jobs:
+  media:
+    name: FFmpeg, capture, rolling buffer
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: python probe_media.py
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: research-media
+          path: research/windows-feasibility/result_media.json
+
+  ai:
+    name: Local AI on CPU
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Install from wheels only
+        run: python -m pip install --only-binary :all: -r requirements.txt
+      - run: python probe_ai.py
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: research-ai
+          path: research/windows-feasibility/result_ai.json

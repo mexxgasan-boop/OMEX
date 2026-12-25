@@ -1,0 +1,8 @@
+# Версии, которые проверяются на совместимость с Windows x64 / Python 3.13.
+# Это исследовательский набор; зависимости самого приложения — в backend/pyproject.toml.
+faster-whisper==1.2.1
+ctranslate2==4.9.5
+onnxruntime==1.32.0
+mediapipe==1.5.0
+numpy==2.5.5
+psutil==7.2.2
