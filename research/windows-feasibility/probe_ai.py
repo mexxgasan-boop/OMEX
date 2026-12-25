@@ -1,11 +1,13 @@
 """Работает ли локальный AI-стек MEXEDIT на чистой Windows без GPU и с каким качеством.
 
 Измеряет:
-  * YAMNet  — Precision/Recall/F1 поиска смеха на размеченном наборе ESC-50;
+  * поиск смеха — Precision/Recall/F1 нескольких моделей на размеченном наборе ESC-50;
   * Whisper — скорость и ошибку распознавания русской речи на наборе FLEURS;
   * MediaPipe Face Landmarker — скорость и признаки улыбки/открытого рта.
 
 Наборы данных используются только для измерений и с приложением не распространяются.
+
+Запуск: python probe_ai.py [base] [laughter] [speech]   (без аргументов — всё)
 """
 
 from __future__ import annotations
@@ -15,17 +17,19 @@ import io
 import os
 import platform
 import re
+import sys
 import tarfile
 import time
 import urllib.request
 import wave
 import zipfile
+from collections.abc import Callable
 
 os.environ.setdefault("GLOG_minloglevel", "2")
 
 import numpy as np
 
-from common import fetch, finish, section
+from common import CACHE, fetch, finish, section
 
 GOOGLE = "https://storage.googleapis.com/mediapipe-models"
 YAMNET = (
@@ -43,7 +47,10 @@ PORTRAIT = (
     "portrait.jpg",
     "a6f11efaa834706db23f275b6115058fa87fc7f14362681e6abe14e82749de3e",
 )
-LAUGH_CLASSES = {"Laughter", "Baby laughter", "Giggle", "Snicker", "Belly laugh", "Chuckle, chortle"}
+# «Baby laughter» намеренно не учитывается: на стримах её нет, а путается она с детским плачем.
+LAUGH_CLASSES = {"Laughter", "Giggle", "Snicker", "Belly laugh", "Chuckle, chortle"}
+CED_RELEASE = "https://github.com/k2-fsa/sherpa-onnx/releases/download/audio-tagging-models"
+CED_MODELS = ("tiny", "mini", "small")
 FLEURS = "https://huggingface.co/datasets/google/fleurs/resolve/main/data/ru_ru"
 WHISPER_MODELS = ("base", "small", "medium", "large-v3-turbo")
 UTTERANCES = 20
@@ -115,63 +122,108 @@ def read_wav(data: bytes) -> tuple[np.ndarray, int]:
     return pcm.astype(np.float32) / 32768, rate
 
 
-def laughter() -> dict[str, object]:
-    """ESC-50: 40 записей смеха против 1960 записей остальных 49 классов."""
+Scorer = Callable[[np.ndarray, int], float]
+
+
+def laughter_clips() -> list[tuple[np.ndarray, int, str]]:
+    """Подвыборка ESC-50: все звуки человека целиком и по 10 записей остальных классов.
+
+    Звуки человека (кашель, плач, дыхание, храп) — самые частые источники ложных срабатываний,
+    поэтому их доля намеренно завышена. Абсолютная точность зависит от этой доли; сравнивать
+    по таблице можно модели между собой, а не переносить цифру на реальные стримы.
+    """
+    archive = fetch("https://github.com/karolpiczak/ESC-50/archive/refs/heads/master.zip", "esc50.zip")
+    human = {"laughing", "crying_baby", "sneezing", "clapping", "breathing", "coughing", "snoring", "drinking_sipping"}
+    taken: dict[str, int] = {}
+    clips = []
+    with zipfile.ZipFile(archive) as pack:
+        root = pack.namelist()[0].split("/")[0]
+        for row in csv.DictReader(io.StringIO(pack.read(f"{root}/meta/esc50.csv").decode())):
+            category = row["category"]
+            taken[category] = taken.get(category, 0) + 1
+            if category not in human and taken[category] > 10:
+                continue
+            samples, rate = read_wav(pack.read(f"{root}/audio/{row['filename']}"))
+            clips.append((samples, rate, category))
+    return clips
+
+
+def yamnet_scorer() -> Scorer:
     from mediapipe.tasks import python as mp_python
     from mediapipe.tasks.python import audio
     from mediapipe.tasks.python.components import containers
 
-    archive = fetch("https://github.com/karolpiczak/ESC-50/archive/refs/heads/master.zip", "esc50.zip")
     options = audio.AudioClassifierOptions(
-        base_options=mp_python.BaseOptions(model_asset_buffer=fetch(*YAMNET).read_bytes()),
-        max_results=521,
+        base_options=mp_python.BaseOptions(model_asset_buffer=fetch(*YAMNET).read_bytes()), max_results=521
     )
-    truth: list[bool] = []
-    scores: list[float] = []
-    categories: list[str] = []
-    audio_seconds = 0.0
-    spent = 0.0
-    with zipfile.ZipFile(archive) as pack, audio.AudioClassifier.create_from_options(options) as model:
-        root = pack.namelist()[0].split("/")[0]
-        rows = list(csv.DictReader(io.StringIO(pack.read(f"{root}/meta/esc50.csv").decode())))
-        for row in rows:
-            samples, rate = read_wav(pack.read(f"{root}/audio/{row['filename']}"))
-            audio_seconds += len(samples) / rate
-            started = time.perf_counter()
-            windows = model.classify(containers.AudioData.create_from_array(samples, rate))
-            spent += time.perf_counter() - started
-            scores.append(
-                max(
-                    c.score
-                    for window in windows
-                    for c in window.classifications[0].categories
-                    if c.category_name in LAUGH_CLASSES
-                )
-            )
-            truth.append(row["category"] == "laughing")
-            categories.append(row["category"])
-    table = []
-    for threshold in (0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7):
+    model = audio.AudioClassifier.create_from_options(options)
+
+    def score(samples: np.ndarray, rate: int) -> float:
+        windows = model.classify(containers.AudioData.create_from_array(samples, rate))
+        return max(
+            c.score for w in windows for c in w.classifications[0].categories if c.category_name in LAUGH_CLASSES
+        )
+
+    return score
+
+
+def ced_scorer(size: str) -> Scorer:
+    """CED (Xiaomi, Apache-2.0) в формате ONNX, int8. Запускается без PyTorch."""
+    import sherpa_onnx
+
+    name = f"sherpa-onnx-ced-{size}-audio-tagging-2024-04-19"
+    home = CACHE / name
+    if not home.exists():
+        with tarfile.open(fetch(f"{CED_RELEASE}/{name}.tar.bz2", f"{name}.tar.bz2")) as pack:
+            pack.extractall(CACHE, filter="data")
+    tagger = sherpa_onnx.AudioTagging(
+        sherpa_onnx.AudioTaggingConfig(
+            model=sherpa_onnx.AudioTaggingModelConfig(ced=str(home / "model.int8.onnx"), num_threads=4),
+            labels=str(home / "class_labels_indices.csv"),
+            top_k=527,
+        )
+    )
+
+    def score(samples: np.ndarray, rate: int) -> float:
+        stream = tagger.create_stream()
+        stream.accept_waveform(rate, samples)
+        return max(event.prob for event in tagger.compute(stream) if event.name in LAUGH_CLASSES)
+
+    return score
+
+
+def laughter(make_scorer: Callable[[], Scorer], clips: list[tuple[np.ndarray, int, str]]) -> dict[str, object]:
+    score = make_scorer()
+    started = time.perf_counter()
+    scores = [score(samples, rate) for samples, rate, _ in clips]
+    spent = time.perf_counter() - started
+    truth = [category == "laughing" for _, _, category in clips]
+    seconds = sum(len(samples) / rate for samples, rate, _ in clips)
+
+    def metrics(threshold: float) -> dict[str, float]:
         hit = [s >= threshold for s in scores]
         tp = sum(h and t for h, t in zip(hit, truth, strict=True))
-        fp = sum(h and not t for h, t in zip(hit, truth, strict=True))
-        fn = sum(t and not h for h, t in zip(hit, truth, strict=True))
-        precision = tp / (tp + fp) if tp + fp else 0.0
-        recall = tp / (tp + fn) if tp + fn else 0.0
-        f1 = 2 * precision * recall / (precision + recall) if precision + recall else 0.0
-        table.append(
-            {"threshold": threshold, "precision": round(precision, 3), "recall": round(recall, 3), "f1": round(f1, 3)}
-        )
+        precision = tp / sum(hit) if any(hit) else 0.0
+        recall = tp / sum(truth)
+        f1 = 2 * precision * recall / (precision + recall) if tp else 0.0
+        return {"threshold": threshold, "precision": round(precision, 3), "recall": round(recall, 3), "f1": round(f1, 3)}
+
+    best = max((metrics(round(step / 100, 2)) for step in range(1, 100)), key=lambda m: m["f1"])
+    ranked = [t for _, t in sorted(zip(scores, truth, strict=True), key=lambda pair: -pair[0])]
+    average_precision = sum(sum(ranked[: i + 1]) / (i + 1) for i, t in enumerate(ranked) if t) / sum(ranked)
     confused: dict[str, int] = {}
-    for score, is_laugh, category in zip(scores, truth, categories, strict=True):
-        if score >= 0.3 and not is_laugh:
+    for value, (_, _, category) in zip(scores, clips, strict=True):
+        if value >= best["threshold"] and category != "laughing":
             confused[category] = confused.get(category, 0) + 1
     return {
-        "clips": len(truth),
-        "laughing_clips": sum(truth),
-        "speed_x_realtime": round(audio_seconds / spent),
-        "metrics": table,
-        "false_positives_at_0.3": dict(sorted(confused.items(), key=lambda kv: -kv[1])),
+        "clips": len(clips),
+        "laughing": sum(truth),
+        "speed_x_realtime": round(seconds / spent),
+        "average_precision": round(average_precision, 3),
+        "best": best,
+        "at_0.3": metrics(0.3),
+        "at_0.5": metrics(0.5),
+        "false_positives_at_best": dict(sorted(confused.items(), key=lambda kv: -kv[1])),
     }
 
 
@@ -191,6 +243,8 @@ def word_errors(reference: list[str], hypothesis: list[str]) -> int:
 
 def russian_samples() -> list[tuple[np.ndarray, str]]:
     """Берёт первые записи прямо из потока архива, не скачивая его целиком."""
+    from faster_whisper.audio import decode_audio
+
     with urllib.request.urlopen(f"{FLEURS}/dev.tsv", timeout=120) as response:
         lines = response.read().decode("utf-8").splitlines()
     transcripts = {parts[1]: parts[3] for parts in (line.split("\t") for line in lines) if len(parts) > 3}
@@ -204,9 +258,8 @@ def russian_samples() -> list[tuple[np.ndarray, str]]:
             source = archive.extractfile(member) if member.isfile() else None
             if source is None or name not in transcripts:
                 continue
-            pcm, rate = read_wav(source.read())
-            assert rate == 16000
-            samples.append((pcm, transcripts[name]))
+            # Во FLEURS лежат WAV с плавающей точкой, стандартный модуль wave их не читает.
+            samples.append((decode_audio(io.BytesIO(source.read()), sampling_rate=16000), transcripts[name]))
             if len(samples) == UTTERANCES:
                 break
     return samples
@@ -244,13 +297,22 @@ def whisper(model_name: str, samples: list[tuple[np.ndarray, str]]) -> dict[str,
 
 
 if __name__ == "__main__":
+    wanted = set(sys.argv[1:]) or {"base", "laughter", "speech"}
     section("system", system_info)
-    section("imports", imports)
-    section("face_landmarker", face)
-    section("laughter_yamnet_esc50", laughter)
-    speech: list[tuple[np.ndarray, str]] = []
-    section("fleurs_ru_download", lambda: speech.extend(russian_samples()) or {"utterances": len(speech)})
-    if speech:
-        for name in WHISPER_MODELS:
-            section(f"whisper_{name}_int8_cpu", lambda name=name: whisper(name, speech))
+    if "base" in wanted:
+        section("imports", imports)
+        section("face_landmarker", face)
+    if "laughter" in wanted:
+        clips: list[tuple[np.ndarray, int, str]] = []
+        section("esc50_download", lambda: clips.extend(laughter_clips()) or {"clips": len(clips)})
+        if clips:
+            section("laughter_yamnet", lambda: laughter(yamnet_scorer, clips))
+            for size in CED_MODELS:
+                section(f"laughter_ced_{size}", lambda size=size: laughter(lambda: ced_scorer(size), clips))
+    if "speech" in wanted:
+        speech: list[tuple[np.ndarray, str]] = []
+        section("fleurs_ru_download", lambda: speech.extend(russian_samples()) or {"utterances": len(speech)})
+        if speech:
+            for name in WHISPER_MODELS:
+                section(f"whisper_{name}_int8_cpu", lambda name=name: whisper(name, speech))
     finish("result_ai.json")
