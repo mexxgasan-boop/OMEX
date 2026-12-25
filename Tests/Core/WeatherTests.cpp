@@ -134,6 +134,40 @@ TEST_CASE(Weather_WindChillIsContinuousAtLowWind)
 	}
 }
 
+// Против ветра тяжелее, чем поперёк, а поперёк тяжелее, чем по ветру; чем сильнее ветер, тем заметнее.
+TEST_CASE(Weather_WalkingAgainstWindIsSlower)
+{
+	EXPECT_NEAR(WalkFactorInWind(0.0f, 1.0f), 1.0f, 0.0001f);
+	float Previous = 1.0f;
+	for (float Wind = 1.0f; Wind <= 32.0f; Wind += 1.0f)
+	{
+		const float Against = WalkFactorInWind(Wind, 1.0f);
+		EXPECT(Against < WalkFactorInWind(Wind, 0.0f));
+		EXPECT(WalkFactorInWind(Wind, 0.0f) < WalkFactorInWind(Wind, -1.0f));
+		EXPECT(Against < Previous);
+		Previous = Against;
+	}
+	EXPECT(WalkFactorInWind(GetWeatherProfile(EWeather::ExtremeBlizzard).WindMs, 1.0f) < 0.5f);
+	EXPECT(WalkFactorInWind(GetWeatherProfile(EWeather::LightSnow).WindMs, 1.0f) > 0.98f);
+	EXPECT(WalkFactorInWind(200.0f, 5.0f) >= 0.4f); // встать намертво из-за ветра нельзя
+}
+
+// Часы клиента и сервера расходятся на доли секунды. За минуту ходьбы на переходе погоды
+// набежавшая из-за этого разница пути должна оставаться незаметной.
+TEST_CASE(Weather_ClockErrorDoesNotPullTheWalker)
+{
+	const FWeatherState State = BeginTransition(MakeWeather(EWeather::ModerateWind, -30.0f, 0.0f, 3U), EWeather::Blizzard, 0.0, 60.0f);
+	double Drift = 0.0;
+	constexpr double Step = 1.0 / 60.0;
+	for (double Time = 0.0; Time < 60.0; Time += Step)
+	{
+		const float OnServer = WalkFactorInWind(EvaluateWeather(State, Time).MeanWindMs, 1.0f);
+		const float OnClient = WalkFactorInWind(EvaluateWeather(State, Time + 0.1).MeanWindMs, 1.0f);
+		Drift += static_cast<double>(std::abs(OnServer - OnClient)) * 260.0 * Step; // 2,6 м/с
+	}
+	EXPECT_MSG(Drift < 10.0, "path difference after a minute: " + std::to_string(Drift) + " cm");
+}
+
 TEST_CASE(Weather_SurvivesOddInput)
 {
 	FWeatherState State = MakeWeather(EWeather::Blizzard, -30.0f, 0.0f, 0U);

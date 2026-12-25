@@ -76,4 +76,11 @@ namespace Whiteout
 	 * Ниже 4,8 км/ч формула не определена, поэтому там плавно сводим её к температуре воздуха.
 	 */
 	WHITEOUTCORE_API float WindChillC(float AirTempC, float WindMs);
+
+	/**
+	 * Множитель скорости ходьбы на ветру. AgainstWind: 1 — ветер в лицо, 0 — сбоку, -1 — в спину.
+	 * Передавать средний ветер, а не порывы: сервер и клиент обязаны получить одну и ту же скорость,
+	 * иначе персонажа будет дёргать поправками.
+	 */
+	WHITEOUTCORE_API float WalkFactorInWind(float MeanWindMs, float AgainstWind);
 }

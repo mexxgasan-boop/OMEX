@@ -125,4 +125,14 @@ namespace Whiteout
 			: Lerp(AirTempC, Formula(MinWindKmh), WindKmh / MinWindKmh);
 		return std::min(Chill, AirTempC);
 	}
+
+	float WalkFactorInWind(float MeanWindMs, float AgainstWind)
+	{
+		// Сопротивление воздуха растёт как квадрат скорости. 32 м/с — экстремальная метель:
+		// в лицо остаётся меньше половины скорости, в спину человек идёт почти как обычно.
+		constexpr float ExtremeWindMs = 32.0f;
+		const float Ratio = std::max(MeanWindMs, 0.0f) / ExtremeWindMs;
+		const float Facing = std::clamp(AgainstWind, -1.0f, 1.0f);
+		return std::clamp(1.0f - Ratio * Ratio * (0.30f + 0.25f * Facing), 0.4f, 1.0f);
+	}
 }
