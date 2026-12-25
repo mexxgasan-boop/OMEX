@@ -31,8 +31,14 @@
 | Что | Команда |
 | --- | --- |
 | Автотесты ядра | `cmake -S Tests/Core -B Tests/Core/build && cmake --build Tests/Core/build && ctest --test-dir Tests/Core/build --output-on-failure` |
-| Аудит компьютера | `powershell -ExecutionPolicy Bypass -File Tools\Windows\00-Audit.ps1` |
-| Всё по порядку | `powershell -ExecutionPolicy Bypass -File Tools\Windows\Start-Stage1.ps1` |
+| Первый этап целиком | `powershell -ExecutionPolicy RemoteSigned -File Tools\Windows\Start-Stage1.ps1` |
+| Осмотр компьютера, только чтение | `… 00-Audit.ps1` |
+| Сборка | `… 20-Build.ps1` |
+| Тестовая карта | `… 30-BuildTestMap.ps1` |
+| Снимки сцены и скорость кадров | `… 40-Tour.ps1` |
+| Сеть | `… 50-NetworkTest.ps1 -Players 2`, для шести игроков `-Players 6 -Headless` |
+
+Результаты запусков лежат в `Saved/` плагина и в Git не попадают. Перед сборкой и запуском закрой редактор: чужой редактор скрипты не закрывают.
 
 Запускай тесты ядра после каждой правки `Source/WhiteoutCore`. После правки модуля Unreal — сборка `20-Build.ps1`, затем `50-NetworkTest.ps1`.
 

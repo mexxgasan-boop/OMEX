@@ -3,6 +3,7 @@
 #include "Character/WhiteoutCharacter.h"
 #include "Character/WhiteoutConditionComponent.h"
 #include "Engine/GameInstance.h"
+#include "Engine/NetDriver.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "Game/WhiteoutGameState.h"
@@ -128,9 +129,32 @@ bool UWhiteoutProbeSubsystem::Advance(float DeltaSeconds)
 	AWhiteoutCharacter* Person = Human->GetPawn<AWhiteoutCharacter>();
 	if (State && Person && State->GetMissionStartTime() > 0.0 && Person->GetParticipantId() != 0)
 	{
+		WorsenNetwork(*Human);
 		Play(*State, *Person, State->GetServerWorldTimeSeconds() - State->GetMissionStartTime());
 	}
 	return true;
+}
+
+void UWhiteoutProbeSubsystem::WorsenNetwork(APlayerController& Human)
+{
+	if (bNetworkWorsened)
+	{
+		return;
+	}
+	// Настройка живёт в соединении, поэтому после возвращения её нужно включить заново.
+	bNetworkWorsened = true;
+	int32 LagMs = 0;
+	int32 LossPercent = 0;
+	FParse::Value(FCommandLine::Get(), TEXT("WhiteoutLag="), LagMs);
+	FParse::Value(FCommandLine::Get(), TEXT("WhiteoutLoss="), LossPercent);
+	if (LagMs > 0)
+	{
+		Human.ConsoleCommand(FString::Printf(TEXT("NetEmulation.PktLag %d"), LagMs));
+	}
+	if (LossPercent > 0)
+	{
+		Human.ConsoleCommand(FString::Printf(TEXT("NetEmulation.PktLoss %d"), LossPercent));
+	}
 }
 
 void UWhiteoutProbeSubsystem::Play(const AWhiteoutGameState& State, AWhiteoutCharacter& Person, double MissionTime)
@@ -209,6 +233,7 @@ void UWhiteoutProbeSubsystem::Play(const AWhiteoutGameState& State, AWhiteoutCha
 			Before.Place = Person.GetActorLocation();
 			Before.CoreC = Person.GetCondition().GetCoreC();
 			bRejoined = true;
+			bNetworkWorsened = false;
 			LeftAt = FPlatformTime::Seconds();
 			Step = EStep::Return;
 			UE_LOG(LogWhiteout, Log, TEXT("Probe: leaving to test reconnection"));
@@ -253,10 +278,11 @@ void UWhiteoutProbeSubsystem::Ask(AWhiteoutCharacter& Person, AActor* Target, co
 	if (!Target)
 	{
 		// Кто-то успел раньше, и мы это уже увидели: просить не о чем.
-		Answers.Add({ StepName, EWhiteoutInteractResult::AlreadyDone });
+		Answers.Add({ StepName, EWhiteoutInteractResult::AlreadyDone, 0.0f });
 		return;
 	}
 	WaitingFor = StepName;
+	AskedAt = FPlatformTime::Seconds();
 	AnswerSeenAt = Person.GetInteraction().GetLastResultTime();
 	Person.GetInteraction().Request(*Target);
 }
@@ -266,7 +292,7 @@ void UWhiteoutProbeSubsystem::CollectAnswer(const AWhiteoutCharacter& Person)
 	const UWhiteoutInteractionComponent& Hands = Person.GetInteraction();
 	if (!WaitingFor.IsEmpty() && Hands.GetLastResultTime() != AnswerSeenAt)
 	{
-		Answers.Add({ WaitingFor, Hands.GetLastResult() });
+		Answers.Add({ WaitingFor, Hands.GetLastResult(), static_cast<float>((FPlatformTime::Seconds() - AskedAt) * 1000.0) });
 		WaitingFor.Reset();
 	}
 }
@@ -290,6 +316,7 @@ void UWhiteoutProbeSubsystem::WriteReport(const AWhiteoutGameState* State, const
 		Json->WriteObjectStart();
 		Json->WriteValue(TEXT("step"), Answer.Step);
 		Json->WriteValue(TEXT("result"), FString(ToString(Answer.Result)));
+		Json->WriteValue(TEXT("delayMs"), Answer.DelayMs);
 		Json->WriteObjectEnd();
 	}
 	Json->WriteArrayEnd();
@@ -299,6 +326,7 @@ void UWhiteoutProbeSubsystem::WriteReport(const AWhiteoutGameState* State, const
 		// Разница между серверными часами и часами компьютера: у всех копий она должна быть одинаковой.
 		const double UtcSeconds = (FDateTime::UtcNow() - FDateTime(2026, 1, 1)).GetTotalSeconds();
 		Json->WriteValue(TEXT("clock"), State->GetServerWorldTimeSeconds() - UtcSeconds);
+		Json->WriteValue(TEXT("missionSeconds"), State->GetServerWorldTimeSeconds() - State->GetMissionStartTime());
 
 		Json->WriteArrayStart(TEXT("weather"));
 		for (const double Moment : WeatherMoments)
@@ -323,6 +351,12 @@ void UWhiteoutProbeSubsystem::WriteReport(const AWhiteoutGameState* State, const
 			Json->WriteObjectEnd();
 		}
 		Json->WriteArrayEnd();
+	}
+
+	if (const UNetDriver* Driver = World->GetNetDriver())
+	{
+		Json->WriteValue(TEXT("receivedBytes"), static_cast<int64>(Driver->InTotalBytes));
+		Json->WriteValue(TEXT("sentBytes"), static_cast<int64>(Driver->OutTotalBytes));
 	}
 
 	if (const AWhiteoutDoor* Door = FindOne<AWhiteoutDoor>(World))

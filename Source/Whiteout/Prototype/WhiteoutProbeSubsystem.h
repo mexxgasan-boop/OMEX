@@ -7,6 +7,7 @@
 
 #include "WhiteoutProbeSubsystem.generated.h"
 
+class APlayerController;
 class AWhiteoutCharacter;
 class AWhiteoutGameState;
 
@@ -19,6 +20,7 @@ class AWhiteoutGameState;
  *
  *   -WhiteoutProbe=<файл.json>        куда записать результат
  *   -WhiteoutProbeRejoin=<адрес>      выйти посреди игры и вернуться по этому адресу
+ *   -WhiteoutLag=<мс> -WhiteoutLoss=<%>   изобразить плохую сеть
  */
 UCLASS()
 class UWhiteoutProbeSubsystem : public UGameInstanceSubsystem
@@ -48,6 +50,7 @@ private:
 	{
 		FString Step;
 		EWhiteoutInteractResult Result = EWhiteoutInteractResult::Done;
+		float DelayMs = 0.0f;
 	};
 
 	/** Каким участник был до отключения: после возвращения всё должно совпасть. */
@@ -59,6 +62,7 @@ private:
 	};
 
 	bool Advance(float DeltaSeconds);
+	void WorsenNetwork(APlayerController& Human);
 	void Play(const AWhiteoutGameState& State, AWhiteoutCharacter& Person, double MissionTime);
 	void WalkTo(AWhiteoutCharacter& Person, const AActor& Target, float SideDeg, float DistanceCm) const;
 	void Ask(AWhiteoutCharacter& Person, AActor* Target, const TCHAR* StepName);
@@ -75,9 +79,11 @@ private:
 	double LeftAt = 0.0;
 	double ReportedAt = 0.0;
 	bool bWasHost = false;
+	bool bNetworkWorsened = false;
 
 	FString WaitingFor;
 	double AnswerSeenAt = 0.0;
+	double AskedAt = 0.0;
 	TArray<FAnswer> Answers;
 	FBefore Before;
 	bool bRejoined = false;
