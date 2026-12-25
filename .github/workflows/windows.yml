@@ -39,18 +39,6 @@ jobs:
       - run: uv run ruff format --check . ../packaging
       - run: uv run mypy
       - run: uv run pytest -n auto --durations 5
-      - name: Probe broken connections
-        if: always()
-        continue-on-error: true
-        run: |
-          uv run python tests/probe_disconnect.py
-          '################ Proactor'
-          $server = 'src/mexedit/server.py'
-          $code = Get-Content $server -Raw -Encoding utf8
-          $code.Replace('asyncio:SelectorEventLoop', 'asyncio:ProactorEventLoop') | Set-Content $server -Encoding utf8
-          git diff --stat
-          uv run python tests/probe_disconnect.py
-          git checkout $server
 
   desktop:
     name: Desktop
@@ -125,31 +113,6 @@ jobs:
         run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
         continue-on-error: true
       - run: npm run e2e:installed
-        env:
-          KEEP_GOING: "1"
-      # Временно: снимки нужно просмотреть, а хранилище артефактов недоступно из среды разработки.
-      - name: Print screenshots
-        if: always()
-        run: |
-          New-Item -ItemType Directory -Force test-results | Out-Null
-          $ffmpeg = '../build/runtime/ffmpeg/ffmpeg.exe'
-          function Show($name, $file) {
-            $data = [Convert]::ToBase64String([IO.File]::ReadAllBytes($file))
-            for ($i = 0; $i -lt $data.Length; $i += 8000) {
-              "PHOTO $name " + $data.Substring($i, [Math]::Min(8000, $data.Length - $i))
-            }
-          }
-          foreach ($png in Get-ChildItem test-results -Recurse -Filter *.png | Where-Object BaseName -notlike '*-png-*') {
-            $jpg = Join-Path $env:RUNNER_TEMP "$($png.BaseName).jpg"
-            & $ffmpeg -loglevel error -y -i $png.FullName -q:v 4 $jpg
-            Show "$($png.BaseName).jpg" $jpg
-            if ($png.BaseName -eq 'home') {
-              $crop = Join-Path $env:RUNNER_TEMP 'home-window.png'
-              & $ffmpeg -loglevel error -y -i $png.FullName -vf crop=1440:899:240:67 $crop
-              Show 'home-window.png' $crop
-            }
-          }
-          foreach ($log in Get-ChildItem test-results -Recurse -Filter errors-log-*) { Get-Content $log.FullName -Encoding utf8 }
       - uses: actions/upload-artifact@v7
         if: always()
         with:

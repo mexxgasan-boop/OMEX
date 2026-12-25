@@ -22,7 +22,7 @@ test.skip(
   'Только на одноразовой машине GitHub Actions',
 )
 // Это одна история от установки до удаления.
-test.describe.configure({ mode: process.env.KEEP_GOING ? 'default' : 'serial' })
+test.describe.configure({ mode: 'serial' })
 
 const BUILD = resolve('../build')
 const { version: VERSION } = JSON.parse(readFileSync('package.json', 'utf8')) as { version: string }
@@ -54,7 +54,6 @@ test.afterEach(async ({}, info) => {
     const body = await readFile(join(data, 'logs', name)).catch(() => null)
     if (body) await info.attach(name, { body, contentType: 'text/plain' })
   }
-  if (process.env.KEEP_GOING) await run('C:\\Windows\\System32\\taskkill.exe', '/F /T /IM MEXEDIT.exe')
 })
 
 test('тихая установка в папку с пробелом и русскими буквами', async () => {

@@ -67,7 +67,9 @@ def run(channel: ControlChannel) -> int:
                 uvicorn.Config(
                     create_app(context, port),
                     log_config=None,
-                    # Обычный для Windows цикл (Proactor) принимает оборванное соединение за ошибку.
+                    # Proactor, обычный для Windows, не годится. Одно оборванное соединение может навсегда
+                    # закрыть приём новых, а если окно закрылось во время остановки, uvicorn падает.
+                    # Цена Selector: в нём нет процессов asyncio, программы запускает subprocess в потоке.
                     loop="asyncio:SelectorEventLoop",
                     access_log=False,
                     server_header=False,

@@ -6,6 +6,7 @@ import http.client
 import json
 import secrets
 import socket
+import struct
 import subprocess
 import sys
 import time
@@ -109,6 +110,18 @@ def test_listens_only_on_this_computer(launch_backend):
         c.laddr.ip for c in psutil.Process(ready["pid"]).net_connections("inet") if c.status == "LISTEN"
     }
     assert addresses == {"127.0.0.1"}
+
+
+def test_aborted_connections_do_not_deafen_the_server(launch_backend):
+    """Любая программа может подключиться и тут же оборвать связь. Сервер обязан остаться доступным."""
+    backend = launch_backend()
+    backend.start()
+    # Нулевое ожидание превращает закрытие в сброс соединения.
+    reset = struct.pack("HH" if sys.platform == "win32" else "ii", 1, 0)
+    for _ in range(100):
+        with socket.create_connection(("127.0.0.1", backend.port), timeout=30) as connection:
+            connection.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, reset)
+    assert backend.get("/api/health")[0] == 200
 
 
 def test_exits_when_electron_disappears(launch_backend):
