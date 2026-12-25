@@ -62,7 +62,7 @@ test('тихая установка в папку с пробелом и рус�
   expect(existsSync(join(data, '..', 'mexedit-updater')), 'лишняя копия установщика').toBe(false)
 })
 
-test('первый запуск: работает со своими Python и FFmpeg', async ({}, info) => {
+test('первый запуск: работает со своими Python и FFmpeg', async () => {
   const app = await start()
   const { page } = app
   const checks = page.getByRole('region', { name: 'Проверка компьютера' })
@@ -76,8 +76,8 @@ test('первый запуск: работает со своими Python и FF
     const own = (path: string) => path.startsWith(`${FOLDER.toLowerCase()}\\`)
     const outside = modules.filter((path) => !own(path) && !path.startsWith('c:\\windows\\'))
     expect(outside, `${Name}: библиотеки не из поставки и не из Windows`).toEqual([])
-    // На чистом компьютере этих библиотек в папке Windows нет.
-    const runtime = modules.filter((path) => /\\(python3|vcruntime|msvcp|concrt)[^\\]*$/.test(path))
+    // На чистом компьютере этих библиотек в папке Windows нет. Похожая msvcp_win.dll — часть самой системы.
+    const runtime = modules.filter((path) => /\\(python|vcruntime|msvcp|concrt)\d[^\\]*$/.test(path))
     expect(
       runtime.filter((path) => !own(path)),
       `${Name}: библиотеки Visual C++`,
@@ -85,7 +85,9 @@ test('первый запуск: работает со своими Python и FF
   }
 
   await photo('home')
-  await info.attach('home.png', { body: await page.screenshot(), contentType: 'image/png' })
+  await app.open('Настройки', 'Сохранение')
+  await expect(page.getByText(join(videos, 'Exports'))).toBeVisible()
+  await photo('settings')
 
   await app.open('Настройки', 'Интерфейс')
   await page.getByRole('radio', { name: 'English' }).click()
@@ -93,6 +95,21 @@ test('первый запуск: работает со своими Python и FF
   await close()
   expect(await lastLogLine()).toContain('Приложение закрыто')
   expect(await readFile(join(data, 'logs', 'errors.log'), 'utf8').catch(() => '')).toBe('')
+})
+
+test('подменённый код приложения не запускается', async () => {
+  const archive = join(FOLDER, 'resources', 'app.asar')
+  const original = await readFile(archive)
+  const changed = Buffer.from(original)
+  const position = original.indexOf('Приложение закрыто')
+  expect(position).toBeGreaterThan(0)
+  changed.write('ПРИЛОЖЕНИЕ', position)
+  await writeFile(archive, changed)
+  try {
+    expect(await run(join(FOLDER, 'MEXEDIT.exe'), '')).not.toBe(0)
+  } finally {
+    await writeFile(archive, original)
+  }
 })
 
 test('обновление поверх запущенного приложения сохраняет настройки и файлы пользователя', async () => {

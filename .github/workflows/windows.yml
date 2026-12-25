@@ -113,6 +113,19 @@ jobs:
         run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
         continue-on-error: true
       - run: npm run e2e:installed
+      # Временно: снимки нужно просмотреть, а хранилище артефактов недоступно из среды разработки.
+      - name: Print screenshots
+        if: always()
+        run: |
+          New-Item -ItemType Directory -Force test-results | Out-Null
+          foreach ($png in Get-ChildItem test-results -Recurse -Filter *.png) {
+            $jpg = Join-Path $env:RUNNER_TEMP "$($png.BaseName).jpg"
+            & ../build/runtime/ffmpeg/ffmpeg.exe -loglevel error -y -i $png.FullName -q:v 3 $jpg
+            $data = [Convert]::ToBase64String([IO.File]::ReadAllBytes($jpg))
+            for ($i = 0; $i -lt $data.Length; $i += 8000) {
+              "PHOTO $($png.BaseName) " + $data.Substring($i, [Math]::Min(8000, $data.Length - $i))
+            }
+          }
       - uses: actions/upload-artifact@v7
         if: always()
         with:
