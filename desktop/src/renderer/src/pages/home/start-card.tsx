@@ -15,7 +15,7 @@ interface StartCardProps {
 export function StartCard({ icon: Icon, title, text, stage, large = false }: StartCardProps) {
   return (
     <article className="flex flex-col rounded-xl border border-line bg-panel p-5">
-      <div className="flex items-start justify-between gap-3">
+      <div className="flex flex-wrap items-start justify-between gap-3">
         <Icon className={clsx('text-faint', large ? 'size-8' : 'size-6')} />
         <StageBadge stage={stage} />
       </div>

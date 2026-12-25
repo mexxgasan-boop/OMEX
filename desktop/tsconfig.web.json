@@ -6,5 +6,5 @@
     "types": ["vite/client"],
     "outDir": "./node_modules/.cache/tsc/web"
   },
-  "include": ["src/renderer/src", "src/shared"]
+  "include": ["src/renderer/src", "src/shared", "tests/renderer"]
 }

@@ -1,0 +1,135 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { followBackend, useBackend } from '../../src/renderer/src/state/backend'
+import { useSettings } from '../../src/renderer/src/state/settings'
+import { DEFAULTS, fakeApi, fakeBridge, resetStores } from './support'
+
+class FakeSocket {
+  static opened: FakeSocket[] = []
+  onopen: (() => void) | null = null
+  onmessage: ((message: { data: string }) => void) | null = null
+  onclose: (() => void) | null = null
+  closed = false
+  readonly url: string
+
+  constructor(url: string) {
+    this.url = url
+    FakeSocket.opened.push(this)
+  }
+
+  close() {
+    this.closed = true
+    this.onclose?.()
+  }
+
+  receive(event: unknown) {
+    this.onmessage?.({ data: JSON.stringify(event) })
+  }
+}
+
+const ready = (port: number) => ({ phase: 'ready', port, version: '0.1.0' }) as const
+const METRICS = { cpu_percent: 30, gpu_percent: 5, memory_percent: 50 }
+
+let unfollow: () => void
+
+beforeEach(() => {
+  vi.useFakeTimers()
+  vi.stubGlobal('WebSocket', FakeSocket)
+  FakeSocket.opened = []
+  resetStores()
+})
+
+afterEach(() => {
+  unfollow()
+  vi.useRealTimers()
+})
+
+describe('связь окна с backend', () => {
+  it('после запуска загружает настройки и показывает нагрузку', async () => {
+    const api = fakeApi()
+    const { bridge, announce } = fakeBridge()
+    unfollow = followBackend(bridge)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(useBackend.getState().state.phase).toBe('starting')
+    expect(FakeSocket.opened).toHaveLength(0)
+
+    announce(ready(5000))
+    const [socket] = FakeSocket.opened
+    expect(socket?.url).toBe('ws://127.0.0.1:5000/api/events')
+    await vi.waitFor(() => expect(useSettings.getState().view?.values).toEqual(DEFAULTS))
+    expect(api.sent('GET /api/settings')).toHaveLength(1)
+
+    socket?.onopen?.()
+    socket?.receive({ type: 'system.metrics', data: METRICS })
+    expect(useBackend.getState()).toMatchObject({ online: true, metrics: METRICS })
+  })
+
+  it('окно, открытое позже backend, узнаёт его состояние само', async () => {
+    fakeApi()
+    const { bridge } = fakeBridge(ready(5000))
+    unfollow = followBackend(bridge)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(useBackend.getState().state).toEqual(ready(5000))
+  })
+
+  it('уведомление новее запоздавшего ответа', async () => {
+    fakeApi()
+    const { bridge, announce } = fakeBridge({ phase: 'starting' })
+    unfollow = followBackend(bridge)
+    announce(ready(5000))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(useBackend.getState().state).toEqual(ready(5000))
+    expect(FakeSocket.opened).toHaveLength(1)
+  })
+
+  it('обрыв потока прячет устаревшие показания и ведёт к новому соединению', async () => {
+    fakeApi()
+    const { bridge, announce } = fakeBridge()
+    unfollow = followBackend(bridge)
+    announce(ready(5000))
+    FakeSocket.opened[0]?.onopen?.()
+    FakeSocket.opened[0]?.receive({ type: 'system.metrics', data: METRICS })
+
+    FakeSocket.opened[0]?.onclose?.()
+    expect(useBackend.getState()).toMatchObject({ online: false, metrics: null })
+    await vi.advanceTimersByTimeAsync(1000)
+    FakeSocket.opened[1]?.onopen?.()
+    expect(useBackend.getState().online).toBe(true)
+  })
+
+  it('после перезапуска соединяется с новым портом и бросает старый', async () => {
+    fakeApi()
+    const { bridge, announce } = fakeBridge()
+    unfollow = followBackend(bridge)
+    announce(ready(5000))
+    announce({ phase: 'restarting', attempt: 1 })
+    expect(FakeSocket.opened[0]?.closed).toBe(true)
+
+    announce(ready(6000))
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(FakeSocket.opened.map(({ url }) => new URL(url).port)).toEqual(['5000', '6000'])
+  })
+
+  it('изменение настроек из другого места видно сразу', async () => {
+    fakeApi()
+    const { bridge, announce } = fakeBridge()
+    unfollow = followBackend(bridge)
+    announce(ready(5000))
+    await vi.waitFor(() => expect(useSettings.getState().view).not.toBeNull())
+    const changed = { ...DEFAULTS, interface: { language: 'en' } }
+    FakeSocket.opened[0]?.receive({ type: 'settings.changed', data: changed })
+    expect(useSettings.getState().view).toEqual({ values: changed, defaults: DEFAULTS })
+  })
+
+  it('если настройки не загрузились, причина попадает в журнал', async () => {
+    fakeApi({
+      'GET /api/settings': () => {
+        throw new TypeError('Failed to fetch')
+      },
+    })
+    const { bridge, announce } = fakeBridge()
+    unfollow = followBackend(bridge)
+    announce(ready(5000))
+    await vi.waitFor(() => expect(bridge.log).toHaveBeenCalledOnce())
+    expect(useSettings.getState().view).toBeNull()
+  })
+})

@@ -58,6 +58,7 @@ function FolderField({ name, state, onChanged }: FolderFieldProps) {
 
   return (
     <Field
+      wide
       label={label}
       hint={path}
       error={error ?? creation.error}

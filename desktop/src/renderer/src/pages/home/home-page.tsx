@@ -20,7 +20,10 @@ export function HomePage() {
   return (
     <Page title={t('nav.home')}>
       <div className="flex max-w-7xl flex-col gap-6">
-        <section aria-label={t('home.start')} className="grid grid-cols-[2fr_1fr_1fr] gap-4">
+        <section
+          aria-label={t('home.start')}
+          className="grid grid-cols-3 gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)]"
+        >
           <StartCard
             icon={Upload}
             title={t('home.upload.title')}

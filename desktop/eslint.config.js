@@ -19,6 +19,11 @@ export default defineConfig([
     },
   },
   { files: ['src/renderer/**/*.{ts,tsx}'], extends: [reactHooks.configs.flat['recommended-latest']] },
+  {
+    files: ['tests/e2e/**'],
+    // Playwright узнаёт, что нужно проверке, по разбору первого параметра, даже если он пуст.
+    rules: { 'no-empty-pattern': ['error', { allowObjectPatternsAsParameters: true }] },
+  },
   { files: ['**/*.{js,mjs}'], languageOptions: { globals: globals.node } },
   prettier,
 ])
