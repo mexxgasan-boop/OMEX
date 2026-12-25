@@ -32,6 +32,12 @@ if(WHITEOUT_SANITIZE)
 	target_link_options(WhiteoutCore PUBLIC -fsanitize=address,undefined)
 endif()
 
+# Те же исходники с тем же макросом экспорта, который передаёт сборщик Unreal для редактора.
+# Собирается вместе с тестами: если ядро потеряет заголовок движка, сборка упадёт здесь, а не в Unreal.
+add_library(core_as_in_editor OBJECT ${CORE_SOURCES})
+target_include_directories(core_as_in_editor PRIVATE ${CORE_DIR}/Public ${CMAKE_CURRENT_SOURCE_DIR}/EngineStub)
+target_compile_definitions(core_as_in_editor PRIVATE WHITEOUTCORE_API=DLLEXPORT)
+
 add_executable(core_tests main.cpp WeatherTests.cpp ThermalTests.cpp LedgerTests.cpp TracksTests.cpp)
 target_link_libraries(core_tests PRIVATE WhiteoutCore)
 
