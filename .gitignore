@@ -1,0 +1,31 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Node / Electron
+node_modules/
+desktop/out/
+desktop/dist/
+desktop/test-results/
+desktop/playwright-report/
+*.tsbuildinfo
+
+# Скачанные и собранные части дистрибутива (Python runtime, FFmpeg, установщик)
+build/
+
+# Локальные данные и логи
+*.log
+.env
+.env.*
+
+# ОС и редакторы
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
