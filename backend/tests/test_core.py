@@ -5,8 +5,11 @@ from __future__ import annotations
 import asyncio
 import logging
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from types import SimpleNamespace
 
+import psutil
 import pytest
 
 from mexedit.core.events import EventBus
@@ -15,7 +18,7 @@ from mexedit.settings.schema import default_settings
 from mexedit.system.checks import WINDOWS_10_22H2, SystemChecks
 from mexedit.system.ffmpeg import FfmpegTools, find_ffmpeg
 from mexedit.system.gpu import GpuInfo, Nvml
-from mexedit.system.hardware import Hardware, SystemInfo
+from mexedit.system.hardware import CpuLoad, Hardware, SystemInfo, windows_name
 from mexedit.system.pdh import busiest_engine
 
 # --- Журнал -------------------------------------------------------------------------------------
@@ -130,6 +133,34 @@ def test_hardware_never_fails_on_this_computer():
     assert info.cpu_threads >= 1
     assert 0 <= metrics.cpu_percent <= 100
     assert metrics.gpu_percent is None or 0 <= metrics.gpu_percent <= 100
+    assert info.gpus or metrics.gpu_percent is None, "без видеокарты нет и её загрузки"
+    assert not any("Basic Render" in gpu.name for gpu in info.gpus), "это не видеокарта"
+
+
+def test_cpu_load_continues_across_threads(monkeypatch):
+    readings = iter([(10, 5, 100), (12, 6, 101), (12, 6, 105), (12, 6, 105)])
+    fields = ("user", "system", "idle")
+    monkeypatch.setattr(
+        psutil, "cpu_times", lambda: SimpleNamespace(**dict(zip(fields, next(readings), strict=True)))
+    )
+    load = CpuLoad()
+    results = []
+    for _ in range(3):
+        with ThreadPoolExecutor(1) as thread:
+            results.append(thread.submit(load.percent).result())
+    assert results == [75.0, 0.0, 0.0]
+
+
+@pytest.mark.parametrize(
+    ("product", "build", "name"),
+    [
+        ("Windows 10 Pro", 26100, "Windows 11 Pro"),
+        ("Windows 10 Home", 19045, "Windows 10 Home"),
+        ("Windows Server 2025 Datacenter", 26100, "Windows Server 2025 Datacenter"),
+    ],
+)
+def test_windows_is_called_by_its_usual_name(product, build, name):
+    assert windows_name(product, build) == name
 
 
 def test_missing_nvidia_driver_is_not_an_error(monkeypatch):

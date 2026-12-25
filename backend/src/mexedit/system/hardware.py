@@ -15,6 +15,8 @@ from mexedit.system.gpu import GpuInfo, Nvml, find_gpus
 
 log = logging.getLogger("mexedit.system")
 
+WINDOWS_11 = 22000  # номер первой сборки
+
 
 class SystemInfo(OutputModel):
     os_name: str
@@ -33,31 +35,66 @@ class SystemMetrics(OutputModel):
     """None — видеокарта не сообщает загрузку."""
 
 
+if sys.platform == "win32":
+    import winreg
+
+    def _registry(path: str, name: str) -> str | None:
+        try:
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, path) as key:
+                return " ".join(str(winreg.QueryValueEx(key, name)[0]).split())
+        except OSError as exc:
+            log.debug("Значение реестра %s не прочитано: %s", name, exc)
+            return None
+
+
+def windows_name(product: str, build: int) -> str:
+    # В Windows 11 реестр по-прежнему называет систему Windows 10.
+    return product.replace("Windows 10", "Windows 11") if build >= WINDOWS_11 else product
+
+
 def _os_name() -> tuple[str, int | None]:
     if sys.platform == "win32":
-        edition = platform.win32_edition() or ""
-        return f"Windows {platform.release()} {edition}".strip(), sys.getwindowsversion().build
+        build = sys.getwindowsversion().build
+        product = _registry(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion", "ProductName")
+        return windows_name(product or f"Windows {platform.release()}", build), build
     return platform.platform(terse=True), None
 
 
 def _cpu_name() -> str:
+    name = None
     if sys.platform == "win32":
-        import winreg
-
-        try:
-            with winreg.OpenKey(
-                winreg.HKEY_LOCAL_MACHINE, r"HARDWARE\DESCRIPTION\System\CentralProcessor\0"
-            ) as key:
-                return " ".join(str(winreg.QueryValueEx(key, "ProcessorNameString")[0]).split())
-        except OSError as exc:
-            log.debug("Название процессора не прочитано: %s", exc)
+        name = _registry(r"HARDWARE\DESCRIPTION\System\CentralProcessor\0", "ProcessorNameString")
     else:
         cpuinfo = Path("/proc/cpuinfo")
         if cpuinfo.exists():
             for line in cpuinfo.read_text(encoding="utf-8", errors="replace").splitlines():
                 if line.startswith("model name"):
                     return line.split(":", 1)[1].strip()
-    return platform.processor() or platform.machine()
+    return name or platform.processor() or platform.machine()
+
+
+class CpuLoad:
+    """Загрузка процессора с прошлого замера.
+
+    psutil.cpu_percent не подходит: точку отсчёта он хранит для каждого потока отдельно, а замеры идут
+    из разных, и часть показаний оказывается нулевой.
+    """
+
+    def __init__(self) -> None:
+        self._busy, self._total = _cpu_seconds()
+
+    def percent(self) -> float:
+        busy, total = _cpu_seconds()
+        spent, passed = busy - self._busy, total - self._total
+        self._busy, self._total = busy, total
+        return round(min(max(100 * spent / passed, 0.0), 100.0), 1) if passed > 0 else 0.0
+
+
+def _cpu_seconds() -> tuple[float, float]:
+    """Сколько секунд ядра были заняты и сколько прошло всего."""
+    times = psutil.cpu_times()
+    busy = times.user + times.system
+    return busy, busy + times.idle
 
 
 class Hardware:
@@ -66,13 +103,12 @@ class Hardware:
     def __init__(self) -> None:
         self._nvml = Nvml()
         self._gpus = find_gpus(self._nvml)
+        self._cpu = CpuLoad()
         self._counter = None
-        if sys.platform == "win32" and not self._nvml.gpus():
+        if sys.platform == "win32" and self._gpus and not self._nvml.gpus():
             from mexedit.system.pdh import GpuLoadCounter
 
             self._counter = GpuLoadCounter()
-        # Первый вызов cpu_percent всегда возвращает 0: он только запоминает точку отсчёта.
-        psutil.cpu_percent(interval=None)
 
     def info(self) -> SystemInfo:
         name, build = _os_name()
@@ -92,7 +128,7 @@ class Hardware:
         if gpu is None and self._counter is not None:
             gpu = self._counter.load_percent()
         return SystemMetrics(
-            cpu_percent=psutil.cpu_percent(interval=None),
+            cpu_percent=self._cpu.percent(),
             memory_percent=psutil.virtual_memory().percent,
             gpu_percent=gpu,
         )

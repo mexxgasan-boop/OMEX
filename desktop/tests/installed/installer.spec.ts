@@ -68,7 +68,12 @@ test('тихая установка в папку с пробелом и рус�
   expect(installed).toEqual(await filesIn(PACKED))
 
   expect(uninstallEntries()).toEqual([
-    expect.objectContaining({ DisplayName: 'MEXEDIT', DisplayVersion: VERSION, Publisher: 'MEXEDIT' }),
+    expect.objectContaining({
+      Hive: 'HKCU',
+      DisplayName: 'MEXEDIT',
+      DisplayVersion: VERSION,
+      Publisher: 'MEXEDIT',
+    }),
   ])
   expect(shortcutTargets()).toEqual([join(FOLDER, 'MEXEDIT.exe'), join(FOLDER, 'MEXEDIT.exe')])
   expect(existsSync(join(data, '..', 'mexedit-updater')), 'лишняя копия установщика').toBe(false)
@@ -171,6 +176,26 @@ test('удаление оставляет видео, проекты и наст
   expect(await readdir(videos)).toHaveLength(5)
 })
 
+test('установка для всех пользователей', async () => {
+  const folder = 'C:\\Program Files\\MEXEDIT'
+  expect(await run(SETUP, '/S /allusers')).toBe(0)
+  expect(uninstallEntries()).toEqual([expect.objectContaining({ Hive: 'HKLM', DisplayVersion: VERSION })])
+  expect(shortcutTargets(true)).toEqual([join(folder, 'MEXEDIT.exe'), join(folder, 'MEXEDIT.exe')])
+
+  await start(folder)
+  await close(folder)
+  // Обычному пользователю писать в Program Files нельзя, поэтому приложение не должно и пытаться.
+  const files = await filesIn(folder)
+  expect(files.delete(UNINSTALLER)).toBe(true)
+  expect(files).toEqual(await filesIn(PACKED))
+
+  await run(join(folder, UNINSTALLER), '/allusers /S')
+  await expect.poll(uninstallEntries, { timeout: 60_000 }).toEqual([])
+  await expect.poll(() => existsSync(folder)).toBe(false)
+  expect(shortcutTargets(true)).toEqual(['', ''])
+  expect(existsSync(join(data, 'mexedit.db')), 'проекты и настройки').toBe(true)
+})
+
 test('мастер: выбор папки, запуск, удаление вместе с данными', async () => {
   const chosen = 'C:\\Стримы'
   const installation = run(SETUP, '')
@@ -196,8 +221,8 @@ test('мастер: выбор папки, запуск, удаление вме
 
   await run(join(folder, UNINSTALLER), '/currentuser')
   const removal = new Wizard('MEXEDIT Uninstall')
-  await shows(removal, 'Projects, settings, logs and models')
-  removal.sendKeys(1032, '{DOWN} ')
+  await shows(removal, 'Projects and settings are removed only if you select them below')
+  removal.toggleSecond(1032)
   await photo('uninstall-1-choice')
   removal.press(1)
   await shows(removal, 'is running')
@@ -220,10 +245,10 @@ async function filesIn(root: string): Promise<Map<string, number>> {
   return new Map(paths.map((path, index) => [relative(root, path), sizes[index] ?? 0] as const).sort())
 }
 
-async function start(): Promise<AppWindow> {
+async function start(folder = FOLDER): Promise<AppWindow> {
   const started = performance.now()
   const options = { stdio: 'ignore', detached: true } as const
-  spawn(join(FOLDER, 'MEXEDIT.exe'), [`--remote-debugging-port=${DEBUG_PORT}`], options).unref()
+  spawn(join(folder, 'MEXEDIT.exe'), [`--remote-debugging-port=${DEBUG_PORT}`], options).unref()
   const [context] = (await connect()).contexts()
   if (!context) throw new Error('У приложения нет окон')
   const page = context.pages()[0] ?? (await context.waitForEvent('page'))
@@ -245,9 +270,9 @@ async function connect(): Promise<Browser> {
 }
 
 /** То же, что крестик в заголовке окна. */
-async function close(): Promise<void> {
+async function close(folder = FOLDER): Promise<void> {
   await run('C:\\Windows\\System32\\taskkill.exe', '/IM MEXEDIT.exe')
-  await expect.poll(() => processesIn(FOLDER)).toEqual([])
+  await expect.poll(() => processesIn(folder)).toEqual([])
 }
 
 async function lastLogLine(): Promise<string> {

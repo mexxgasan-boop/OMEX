@@ -120,14 +120,24 @@ jobs:
         if: always()
         run: |
           New-Item -ItemType Directory -Force test-results | Out-Null
-          foreach ($png in Get-ChildItem test-results -Recurse -Filter *.png) {
-            $jpg = Join-Path $env:RUNNER_TEMP "$($png.BaseName).jpg"
-            & ../build/runtime/ffmpeg/ffmpeg.exe -loglevel error -y -i $png.FullName -q:v 3 $jpg
-            $data = [Convert]::ToBase64String([IO.File]::ReadAllBytes($jpg))
+          $ffmpeg = '../build/runtime/ffmpeg/ffmpeg.exe'
+          function Show($name, $file) {
+            $data = [Convert]::ToBase64String([IO.File]::ReadAllBytes($file))
             for ($i = 0; $i -lt $data.Length; $i += 8000) {
-              "PHOTO $($png.BaseName) " + $data.Substring($i, [Math]::Min(8000, $data.Length - $i))
+              "PHOTO $name " + $data.Substring($i, [Math]::Min(8000, $data.Length - $i))
             }
           }
+          foreach ($png in Get-ChildItem test-results -Recurse -Filter *.png | Where-Object BaseName -notlike '*-png-*') {
+            $jpg = Join-Path $env:RUNNER_TEMP "$($png.BaseName).jpg"
+            & $ffmpeg -loglevel error -y -i $png.FullName -q:v 4 $jpg
+            Show "$($png.BaseName).jpg" $jpg
+            if ($png.BaseName -eq 'home') {
+              $crop = Join-Path $env:RUNNER_TEMP 'home-window.png'
+              & $ffmpeg -loglevel error -y -i $png.FullName -vf crop=1440:899:240:67 $crop
+              Show 'home-window.png' $crop
+            }
+          }
+          foreach ($log in Get-ChildItem test-results -Recurse -Filter errors-log-*) { Get-Content $log.FullName -Encoding utf8 }
       - uses: actions/upload-artifact@v7
         if: always()
         with:

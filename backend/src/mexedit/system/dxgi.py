@@ -56,6 +56,8 @@ if sys.platform == "win32":
     # Номера методов в таблицах COM-интерфейсов IUnknown, IDXGIAdapter1 и IDXGIFactory1.
     _RELEASE, _GET_DESC1, _ENUM_ADAPTERS1 = 2, 10, 12
     _SOFTWARE = 2
+    # Программная отрисовка Windows. На компьютере без видеокарты признака _SOFTWARE у неё нет.
+    _BASIC_RENDER = (0x1414, 0x8C)
 
     def _method(obj: ctypes.c_void_p, index: int, *arg_types: Any) -> Any:
         table = ctypes.cast(obj, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
@@ -90,8 +92,11 @@ if sys.platform == "win32":
                     status = _method(adapter, _GET_DESC1, ctypes.POINTER(_AdapterDesc))(
                         adapter, ctypes.byref(desc)
                     )
-                    if status == 0 and not desc.flags & _SOFTWARE:
-                        found.append(Adapter(desc.description, desc.vendor_id, desc.dedicated_video_memory))
+                    if status != 0:
+                        continue
+                    if desc.flags & _SOFTWARE or (desc.vendor_id, desc.device_id) == _BASIC_RENDER:
+                        continue
+                    found.append(Adapter(desc.description, desc.vendor_id, desc.dedicated_video_memory))
                 finally:
                     _method(adapter, _RELEASE)(adapter)
         finally:

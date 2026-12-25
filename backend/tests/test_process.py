@@ -5,6 +5,8 @@ from __future__ import annotations
 import http.client
 import json
 import secrets
+import socket
+import struct
 import subprocess
 import sys
 import time
@@ -126,19 +128,48 @@ def test_open_event_stream_does_not_block_shutdown(launch_backend):
     headers = {"Authorization": f"Bearer {backend.token}"}
     with connect(
         f"ws://127.0.0.1:{backend.port}/api/events", additional_headers=headers, origin=ORIGIN
-    ) as socket:
-        assert json.loads(socket.recv(timeout=20))["type"] == "system.metrics"
+    ) as events:
+        assert json.loads(events.recv(timeout=20))["type"] == "system.metrics"
         started = time.monotonic()
         backend.write(b'{"cmd": "shutdown"}')
         assert backend.process.wait(START_LIMIT_S) == 0
         assert time.monotonic() - started < 10
         with pytest.raises(ConnectionClosed):
-            read_until_closed(socket)
+            read_until_closed(events)
 
 
-def read_until_closed(socket: ClientConnection) -> None:
+def read_until_closed(events: ClientConnection) -> None:
     while True:
-        socket.recv(timeout=5)
+        events.recv(timeout=5)
+
+
+def test_closed_window_is_not_an_error(launch_backend):
+    """Закрываясь, окно не прощается, а обрывает соединения. В журнале ошибок этого быть не должно."""
+    backend = launch_backend()
+    backend.start()
+    headers = {"Authorization": f"Bearer {backend.token}"}
+    for _ in range(10):
+        request = http.client.HTTPConnection("127.0.0.1", backend.port, timeout=30)
+        request.request("GET", "/api/health", headers=headers)
+        request.getresponse().read()
+        events = connect(
+            f"ws://127.0.0.1:{backend.port}/api/events", additional_headers=headers, origin=ORIGIN
+        )
+        break_off(request.sock)
+        break_off(events.socket)
+    assert backend.get("/api/health")[0] == 200
+    backend.write(b'{"cmd": "shutdown"}')
+    assert backend.process.wait(START_LIMIT_S) == 0
+    errors = backend.data_dir / "logs" / "errors.log"
+    assert not errors.exists(), errors.read_text(encoding="utf-8")
+
+
+def break_off(connection: socket.socket) -> None:
+    """Закрывает соединение так же, как Windows при завершении программы: сбросом, без прощания."""
+    linger = struct.pack("HH" if sys.platform == "win32" else "ii", 1, 0)
+    connection.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, linger)
+    # shutdown здесь нельзя: он бы отправил обычное прощание.
+    socket.close(connection.detach())
 
 
 def test_unknown_commands_are_ignored(launch_backend):

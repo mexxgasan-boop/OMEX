@@ -53,6 +53,8 @@ export const modulesOf = (processId: number) =>
   powershell<string>(`(Get-Process -Id ${processId}).Modules | ForEach-Object { $_.FileName }`)
 
 export interface UninstallEntry {
+  /** HKCU — установлено для одного пользователя, HKLM — для всех. */
+  Hive: 'HKCU' | 'HKLM'
   DisplayName: string
   DisplayVersion: string
   Publisher: string
@@ -64,15 +66,17 @@ export interface UninstallEntry {
 /** Запись в списке установленных программ Windows. */
 export const uninstallEntries = () =>
   powershell<UninstallEntry>(`
-    Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*' |
+    $key = 'Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*'
+    Get-ItemProperty "HKCU:\\$key", "HKLM:\\$key" |
       Where-Object { $_.PSObject.Properties['DisplayName'] -and $_.DisplayName -eq 'MEXEDIT' } |
-      Select-Object DisplayName, DisplayVersion, Publisher, UninstallString, QuietUninstallString, EstimatedSize`)
+      Select-Object @{ Name = 'Hive'; Expression = { $_.PSDrive.Name } }, DisplayName, DisplayVersion, Publisher,
+        UninstallString, QuietUninstallString, EstimatedSize`)
 
 /** Куда ведут ярлыки на рабочем столе и в меню «Пуск». Пустая строка — ярлыка нет. */
-export const shortcutTargets = () =>
+export const shortcutTargets = (forEveryone = false) =>
   powershell<string>(`
     $shell = New-Object -ComObject Shell.Application
-    foreach ($place in 'Desktop', 'Programs') {
+    foreach ($place in ${forEveryone ? "'CommonDesktopDirectory', 'CommonPrograms'" : "'Desktop', 'Programs'"}) {
       $item = $shell.NameSpace([Environment]::GetFolderPath($place)).ParseName('MEXEDIT.lnk')
       if ($item) { $item.GetLink.Path } else { '' }
     }`)
@@ -82,7 +86,22 @@ export function knownFolder(name: 'LocalApplicationData' | 'MyVideos'): string {
   return path
 }
 
-/** Управляет мастером установки так же, как экранный диктор: через специальные возможности Windows. */
+/** Действия с окнами. Своих команд для этого у PowerShell нет. */
+const USER32 = `
+  Add-Type -Namespace Native -Name User32 -MemberDefinition '
+    [DllImport("user32.dll", EntryPoint = "SendMessageW", CharSet = CharSet.Unicode)]
+    public static extern IntPtr SendText(IntPtr window, uint message, IntPtr first, string text);
+    [DllImport("user32.dll", EntryPoint = "SendMessageW")]
+    public static extern IntPtr Send(IntPtr window, uint message, IntPtr first, IntPtr second);
+    [DllImport("user32.dll", EntryPoint = "PostMessageW")]
+    public static extern bool Post(IntPtr window, uint message, IntPtr first, IntPtr second);
+    [DllImport("user32.dll")]
+    public static extern IntPtr GetParent(IntPtr window);'
+  $WM_SETTEXT = 0x000C; $WM_KEYDOWN = 0x0100; $WM_COMMAND = 0x0111
+  $TVM_GETNEXTITEM = 0x110A; $TVM_SELECTITEM = 0x110B; $TVGN_ROOT = 0; $TVGN_NEXT = 1; $TVGN_CARET = 9
+  $VK_SPACE = 0x20`
+
+/** Управляет мастером установки: читает окно, как экранный диктор, и нажимает кнопки сообщениями Windows. */
 export class Wizard {
   readonly #title: string
 
@@ -101,31 +120,38 @@ export class Wizard {
 
   /** Нажимает кнопку с этим номером: 1 — «Далее», «Установить», «Готово» и ОК, 2 — «Отмена». */
   press(id: number): void {
-    this.#inWindow(`
-      ${this.#find(id)}
-      $element = $found | Where-Object { $_.Current.IsEnabled } | Select-Object -First 1
-      $element.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()`)
+    this.#withControl(
+      id,
+      `[void][Native.User32]::Post([Native.User32]::GetParent($control), $WM_COMMAND, ${id}, $control)`,
+    )
   }
 
   type(id: number, value: string): void {
-    this.#inWindow(`
-      ${this.#find(id)}
-      $found[0].GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue(${quoted(value)})`)
+    this.#withControl(id, `[void][Native.User32]::SendText($control, $WM_SETTEXT, 0, ${quoted(value)})`)
   }
 
-  sendKeys(id: number, keys: string): void {
-    this.#inWindow(`
-      Add-Type -AssemblyName System.Windows.Forms
-      ${this.#find(id)}
-      $found[0].SetFocus()
-      [Windows.Forms.SendKeys]::SendWait(${quoted(keys)})`)
+  /** Переключает флажок у второй строки списка. */
+  toggleSecond(id: number): void {
+    this.#withControl(
+      id,
+      `
+      $first = [Native.User32]::Send($control, $TVM_GETNEXTITEM, $TVGN_ROOT, 0)
+      $second = [Native.User32]::Send($control, $TVM_GETNEXTITEM, $TVGN_NEXT, $first)
+      [void][Native.User32]::Send($control, $TVM_SELECTITEM, $TVGN_CARET, $second)
+      [void][Native.User32]::Post($control, $WM_KEYDOWN, $VK_SPACE, 0)`,
+    )
   }
 
-  #find(id: number): string {
-    return `
+  #withControl(id: number, script: string): void {
+    this.#inWindow(`
+      ${USER32}
       $byId = New-Object Windows.Automation.PropertyCondition(
         [Windows.Automation.AutomationElement]::AutomationIdProperty, '${id}')
-      $found = @($window.FindAll('Descendants', $byId))`
+      $found = $window.FindAll('Descendants', $byId) |
+        Where-Object { $_.Current.IsEnabled -and $_.Current.NativeWindowHandle } | Select-Object -First 1
+      if (-not $found) { throw 'В окне нет доступного элемента ${id}' }
+      $control = [IntPtr]$found.Current.NativeWindowHandle
+      ${script}`)
   }
 
   #inWindow<T>(script: string): T[] {
