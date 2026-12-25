@@ -10,5 +10,8 @@ export default defineConfig({
   fullyParallel: true,
   workers: 3,
   reporter: ci ? [['list'], ['html', { open: 'never' }]] : 'list',
-  projects: [{ name: 'app', testDir: 'tests/e2e' }],
+  projects: [
+    { name: 'app', testDir: 'tests/e2e' },
+    { name: 'installed', testDir: 'tests/installed', timeout: 180_000 },
+  ],
 })

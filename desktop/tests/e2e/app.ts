@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { _electron, expect, test as base, type ElectronApplication, type Page } from '@playwright/test'
+import { AppWindow } from '../support/app-window'
 
 /** Папки одного теста. В имени — всё, на чём обычно ломаются пути. */
 export interface Workspace {
@@ -11,27 +12,12 @@ export interface Workspace {
   videos: string
 }
 
-export class MexeditApp {
+export class MexeditApp extends AppWindow {
   readonly electron: ElectronApplication
-  readonly page: Page
 
   constructor(electron: ElectronApplication, page: Page) {
+    super(page)
     this.electron = electron
-    this.page = page
-  }
-
-  get status() {
-    return this.page.getByTestId('backend-status')
-  }
-
-  async ready(): Promise<this> {
-    await expect(this.status).toHaveText(/работает|running/)
-    return this
-  }
-
-  async open(section: string, tab?: string): Promise<void> {
-    await this.page.getByRole('complementary').getByRole('link', { name: section }).click()
-    if (tab) await this.page.getByRole('main').getByRole('link', { name: tab, exact: true }).click()
   }
 
   /** Закрывает окно, как это делает пользователь, и ждёт завершения приложения. */
