@@ -5,10 +5,10 @@ from __future__ import annotations
 from datetime import datetime
 
 from fastapi import APIRouter
-from pydantic import BaseModel
 from sqlalchemy import func, select
 
 from mexedit.api.models import Context
+from mexedit.core.schema import OutputModel
 from mexedit.db.models import AnalysisJob, Clip, ClipStatus, ExportJob, JobStatus, Project, SourceVideo
 
 router = APIRouter(prefix="/api", tags=["dashboard"])
@@ -17,21 +17,21 @@ _RECENT = 5
 _ACTIVE = (JobStatus.QUEUED, JobStatus.RUNNING)
 
 
-class RecentProject(BaseModel):
+class RecentProject(OutputModel):
     id: int
     name: str
     updated_at: datetime
     clips: int
 
 
-class RecentExport(BaseModel):
+class RecentExport(OutputModel):
     id: int
     title: str
     path: str
     finished_at: datetime
 
 
-class Dashboard(BaseModel):
+class Dashboard(OutputModel):
     projects: int
     clips_found: int
     clips_ready: int

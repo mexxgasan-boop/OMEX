@@ -9,14 +9,14 @@ import sys
 from pathlib import Path
 
 import psutil
-from pydantic import BaseModel
 
+from mexedit.core.schema import OutputModel
 from mexedit.system.gpu import GpuInfo, Nvml, find_gpus
 
 log = logging.getLogger("mexedit.system")
 
 
-class SystemInfo(BaseModel):
+class SystemInfo(OutputModel):
     os_name: str
     os_build: int | None
     cpu_name: str
@@ -26,7 +26,7 @@ class SystemInfo(BaseModel):
     gpus: list[GpuInfo]
 
 
-class SystemMetrics(BaseModel):
+class SystemMetrics(OutputModel):
     cpu_percent: float
     memory_percent: float
     gpu_percent: float | None

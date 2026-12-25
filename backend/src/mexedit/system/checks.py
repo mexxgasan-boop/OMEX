@@ -9,8 +9,9 @@ import logging
 import threading
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import Field
 
+from mexedit.core.schema import OutputModel
 from mexedit.settings.folders import inspect_folder
 from mexedit.settings.schema import StorageSettings
 from mexedit.system.ffmpeg import FfmpegTools
@@ -27,11 +28,11 @@ _RECOMMENDED_FREE_SPACE = 20 * GIB
 CheckId = Literal["os", "memory", "gpu", "ffmpeg", "nvenc", "storage"]
 
 
-class Check(BaseModel):
+class Check(OutputModel):
     id: CheckId
     status: Literal["ok", "warning", "error"]
     code: str
-    details: dict[str, str | int | None] = {}
+    details: dict[str, str | int | None] = Field(default_factory=dict)
 
 
 class SystemChecks:

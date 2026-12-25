@@ -7,7 +7,8 @@ import sys
 from typing import Literal
 
 import pynvml
-from pydantic import BaseModel
+
+from mexedit.core.schema import OutputModel
 
 log = logging.getLogger("mexedit.gpu")
 
@@ -15,7 +16,7 @@ Vendor = Literal["nvidia", "amd", "intel", "other"]
 _VENDOR_IDS: dict[int, Vendor] = {0x10DE: "nvidia", 0x1002: "amd", 0x1022: "amd", 0x8086: "intel"}
 
 
-class GpuInfo(BaseModel):
+class GpuInfo(OutputModel):
     name: str
     vendor: Vendor
     memory_bytes: int | None = None

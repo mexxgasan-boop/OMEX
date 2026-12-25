@@ -8,8 +8,10 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Annotated, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import ConfigDict, Field, model_validator
 from pydantic_core import PydanticCustomError
+
+from mexedit.core.schema import OutputModel
 
 Percent = Annotated[int, Field(ge=0, le=100)]
 
@@ -17,7 +19,7 @@ LIVE_BUFFER_MARGIN_S = 10
 """Запас буфера сверх длины клипа: столько уходит на обнаружение события и начало сохранения."""
 
 
-class _Section(BaseModel):
+class _Section(OutputModel):
     model_config = ConfigDict(extra="forbid")
 
 

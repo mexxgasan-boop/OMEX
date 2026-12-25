@@ -6,6 +6,7 @@ from fastapi import APIRouter
 from pydantic import BaseModel
 
 from mexedit.api.models import Context
+from mexedit.core.schema import OutputModel
 from mexedit.settings.folders import FolderState, inspect_folder, prepare_folder
 from mexedit.settings.schema import SectionName, Settings
 
@@ -14,9 +15,18 @@ router = APIRouter(prefix="/api", tags=["settings"])
 FolderKey = Literal["projects_dir", "originals_dir", "clips_dir", "exports_dir", "images_dir", "models_dir"]
 
 
-class SettingsView(BaseModel):
+class SettingsView(OutputModel):
     values: Settings
     defaults: Settings
+
+
+class StorageState(OutputModel):
+    projects_dir: FolderState
+    originals_dir: FolderState
+    clips_dir: FolderState
+    exports_dir: FolderState
+    images_dir: FolderState
+    models_dir: FolderState
 
 
 class ResetRequest(BaseModel):
@@ -40,8 +50,8 @@ def reset_settings(request: ResetRequest, context: Context) -> SettingsView:
 
 
 @router.get("/storage")
-def storage_state(context: Context) -> dict[FolderKey, FolderState]:
-    return {name: inspect_folder(path) for name, path in context.settings.current.storage}  # type: ignore[misc]
+def storage_state(context: Context) -> StorageState:
+    return StorageState(**{name: inspect_folder(path) for name, path in context.settings.current.storage})
 
 
 @router.post("/storage/{key}")

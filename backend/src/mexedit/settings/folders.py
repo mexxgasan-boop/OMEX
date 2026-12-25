@@ -10,16 +10,15 @@ import tempfile
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel
-
 from mexedit.core.errors import AppError
+from mexedit.core.schema import OutputModel
 
 log = logging.getLogger("mexedit.storage")
 
 FolderStatus = Literal["ready", "missing", "drive_missing", "not_a_folder", "not_writable"]
 
 
-class FolderState(BaseModel):
+class FolderState(OutputModel):
     path: Path
     status: FolderStatus
     free_bytes: int | None = None

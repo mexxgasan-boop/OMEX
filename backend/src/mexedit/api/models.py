@@ -5,26 +5,27 @@ from __future__ import annotations
 from typing import Annotated
 
 from fastapi import Depends, Request
-from pydantic import BaseModel
+from pydantic import Field
 
 from mexedit.core.context import AppContext
+from mexedit.core.schema import OutputModel
 
 
-class ErrorField(BaseModel):
+class ErrorField(OutputModel):
     path: str
     code: str
     message: str
-    params: dict[str, str | int | float | bool] = {}
+    params: dict[str, str | int | float | bool] = Field(default_factory=dict)
 
 
-class ErrorInfo(BaseModel):
+class ErrorInfo(OutputModel):
     code: str
     message: str
-    details: dict[str, str | int | float | bool | None] = {}
-    fields: list[ErrorField] = []
+    details: dict[str, str | int | float | bool | None] = Field(default_factory=dict)
+    fields: list[ErrorField] = Field(default_factory=list)
 
 
-class ErrorResponse(BaseModel):
+class ErrorResponse(OutputModel):
     error: ErrorInfo
 
 
