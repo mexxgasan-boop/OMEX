@@ -1,7 +1,7 @@
 # Дополняет сценарий установщика из electron-builder (node_modules/app-builder-lib/templates/nsis).
 
 !include "WinMessages.nsh"
-!include "${BUILD_RESOURCES_DIR}/../../build/installed-files.nsh"
+!include "${BUILD_RESOURCES_DIR}\..\..\build\installed-files.nsh"
 
 ManifestDPIAware true
 
