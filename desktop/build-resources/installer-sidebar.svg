@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 164 314">
+  <rect width="164" height="314" fill="#0b0b0e" />
+  <svg x="24" y="28" width="52" height="52" viewBox="0 0 32 32">
+    <rect width="32" height="32" rx="8" fill="#6354ec" />
+    <path d="M7 9h4.5v14H7zM20.5 9H25v14h-4.5zM12.5 9h7L16 17.5z" fill="#fff" />
+  </svg>
+  <!-- Звуковая дорожка, на которой найден интересный момент. -->
+  <g stroke-width="4" stroke-linecap="round">
+    <path
+      stroke="#3a3a47"
+      d="M8 252v4M16 248v12M24 251v6M32 246v16M40 250v8M48 244v20M56 249v10M124 249v10M132 245v18M140 250v8M148 247v14M156 251v6"
+    />
+    <path
+      stroke="#6354ec"
+      d="M66 236v36M74 226v56M82 212v84M90 220v68M98 230v48M106 238v32M114 243v22"
+    />
+  </g>
+</svg>

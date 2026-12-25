@@ -18,6 +18,6 @@ export default defineConfig({
     plugins: [react(), tailwindcss()],
     define: { __APP_VERSION__: JSON.stringify(version) },
     // Файлы читаются с диска, дробить их ради скорости загрузки незачем.
-    build: { minify: true, chunkSizeWarningLimit: 2000 },
+    build: { minify: true, chunkSizeWarningLimit: 2000, license: { fileName: 'licenses.md' } },
   },
 })

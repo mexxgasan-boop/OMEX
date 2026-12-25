@@ -52,11 +52,11 @@ ignore = ["ANN401", "RUF001", "RUF002", "RUF003", "S603"]
 [tool.mypy]
 python_version = "3.13"
 strict = true
-files = ["src"]
+files = ["src", "scripts", "../packaging"]
 plugins = ["pydantic.mypy"]
 
 [[tool.mypy.overrides]]
-module = ["pynvml.*"]
+module = ["pefile", "pynvml.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]
