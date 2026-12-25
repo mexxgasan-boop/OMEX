@@ -27,12 +27,13 @@ test('упавший backend перезапускается, окно продо
 
 test('backend не остаётся в памяти, если Electron завершился аварийно', async ({ launch, workspace }) => {
   const app = await (await launch()).ready()
-  const pid = await backendPid(workspace)
-  const main = app.electron.process()
+  const backend = await backendPid(workspace)
+  // app.electron.process() не подходит: в Windows это cmd.exe, через который Playwright запускает Electron.
+  const main = await app.electron.evaluate(() => process.pid)
   const exited = app.electron.waitForEvent('close')
-  main.kill('SIGKILL')
+  process.kill(main, 'SIGKILL')
   await exited
-  await waitForExit(pid)
+  await waitForExit(backend)
 })
 
 test('перезапуск из диагностики поднимает новый процесс', async ({ launch, workspace }) => {

@@ -26,6 +26,8 @@ export default {
     onlyLoadAppFromAsar: true,
     grantFileProtocolExtraPrivileges: false,
   },
+  // В Windows этот NSIS запускается через makensis.cmd, а cross-spawn 7.1 портит кавычки в аргументах
+  // для .cmd. Поэтому в package.json для builder-util закреплена версия 7.0.6 (раздел overrides).
   toolsets: { nsis: '1.2.1' },
   win: { target: { target: 'nsis', arch: 'x64' }, icon: 'build-resources/icon.ico' },
   nsis: {

@@ -95,6 +95,13 @@ jobs:
           path: build/cache
           key: runtime-${{ hashFiles('packaging/runtime.lock.json') }}
       - run: npm run runtime
+      # Отличается только номером версии и нужен, чтобы проверить обновление. Собирается первым:
+      # без сжатия это быстро, и ошибка в сценарии установщика видна сразу.
+      - name: Build the next version
+        run: >-
+          npm run dist --
+          '-c.extraMetadata.version=99.0.0' '-c.compression=store'
+          '-c.directories.output=../build/installer-next'
       - run: npm run dist
       - uses: actions/upload-artifact@v7
         with:
@@ -102,12 +109,6 @@ jobs:
           path: build/installer/MEXEDIT-Setup-*.exe
           compression-level: 0
           if-no-files-found: error
-      # Отличается только номером версии и нужен, чтобы проверить обновление.
-      - name: Build the next version
-        run: >-
-          npx electron-builder --win --config electron-builder.config.js
-          -c.extraMetadata.version=99.0.0 -c.compression=store
-          -c.directories.output=../build/installer-next
       - name: Enlarge the screen for screenshots
         run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
         continue-on-error: true

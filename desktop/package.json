@@ -13,7 +13,7 @@
     "build": "npm run typecheck && electron-vite build",
     "start": "electron-vite preview",
     "runtime": "uv run --project ../backend --group packaging python ../packaging/build_runtime.py",
-    "dist": "npm run build && electron-builder --win --config electron-builder.config.js",
+    "dist": "npm run build && electron-builder --win --config electron-builder.config.js --publish never",
     "typecheck": "tsc -b",
     "lint": "eslint . && prettier --check .",
     "format": "prettier --write .",
@@ -64,5 +64,10 @@
     "vite": "^8.4.6",
     "vitest": "^5.1.2",
     "zustand": "^5.1.1"
+  },
+  "overrides": {
+    "builder-util": {
+      "cross-spawn": "7.0.6"
+    }
   }
 }

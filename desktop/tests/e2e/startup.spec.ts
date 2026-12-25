@@ -62,9 +62,11 @@ test('второй экземпляр не запускается, а показ
 
 test('окно открывается там же и того же размера', async ({ launch }) => {
   const first = await (await launch()).ready()
-  await first.electron.evaluate(({ BrowserWindow }) =>
-    BrowserWindow.getAllWindows()[0]?.setBounds({ x: 60, y: 40, width: 1100, height: 700 }),
-  )
+  await first.electron.evaluate(({ BrowserWindow, screen }) => {
+    // Окно шире экрана приложение при запуске уменьшает.
+    const width = Math.min(1100, screen.getPrimaryDisplay().workArea.width)
+    BrowserWindow.getAllWindows()[0]?.setBounds({ x: 60, y: 40, width, height: 700 })
+  })
   const size = (app: typeof first) =>
     app.electron.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.getNormalBounds())
   const expected = await size(first)

@@ -86,7 +86,9 @@ def test_handshake_then_shutdown_by_command(launch_backend):
     backend = launch_backend()
     ready = backend.start()
     assert ready["event"] == "ready"
-    assert ready["pid"] == backend.process.pid
+    launched = psutil.Process(backend.process.pid)
+    # В Windows python.exe из venv лишь запускает интерпретатор, и сервер работает в дочернем процессе.
+    assert ready["pid"] in {process.pid for process in [launched, *launched.children(recursive=True)]}
     assert backend.get("/api/health")[0] == 200
     assert backend.get("/api/health", token="w" * 43)[0] == 401
 
@@ -101,11 +103,9 @@ def test_handshake_then_shutdown_by_command(launch_backend):
 
 def test_listens_only_on_this_computer(launch_backend):
     backend = launch_backend()
-    backend.start()
+    ready = backend.start()
     addresses = {
-        c.laddr.ip
-        for c in psutil.Process(backend.process.pid).net_connections("inet")
-        if c.status == "LISTEN"
+        c.laddr.ip for c in psutil.Process(ready["pid"]).net_connections("inet") if c.status == "LISTEN"
     }
     assert addresses == {"127.0.0.1"}
 

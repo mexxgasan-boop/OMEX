@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 from alembic.autogenerate import compare_metadata
 from alembic.runtime.migration import MigrationContext
+from alembic.script import ScriptDirectory
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError, StatementError
 
@@ -36,6 +37,8 @@ SPEC_ENTITIES = {
     "text_overlays", "image_overlays", "audio_tracks", "export_jobs", "user_settings",
     "twitch_accounts", "asset_library", "templates",
 }  # fmt: skip
+
+HEAD = ScriptDirectory(str(MIGRATIONS)).get_current_head()
 
 
 @pytest.fixture
@@ -229,9 +232,9 @@ def next_migration(tmp_path: Path, body: str) -> Path:
     """Копия миграций с ещё одной, как будто вышла новая версия приложения."""
     migrations = tmp_path / "migrations"
     shutil.copytree(MIGRATIONS, migrations, ignore=shutil.ignore_patterns("__pycache__"))
-    (migrations / "versions" / "0002_next.py").write_text(
+    (migrations / "versions" / "next.py").write_text(
         "import sqlalchemy as sa\nfrom alembic import op\n"
-        "revision = '0002'\ndown_revision = '0001'\nbranch_labels = None\ndepends_on = None\n"
+        f"revision = 'next'\ndown_revision = '{HEAD}'\nbranch_labels = None\ndepends_on = None\n"
         f"def upgrade():\n{body}\n\ndef downgrade():\n    pass\n",
         encoding="utf-8",
     )
@@ -252,7 +255,7 @@ def test_upgrade_keeps_data_and_makes_a_backup(paths: AppPaths, tmp_path: Path):
     new.close()
 
     (backup,) = paths.backups.iterdir()
-    assert "schema-0001" in backup.name
+    assert f"schema-{HEAD}" in backup.name
     with closing(sqlite3.connect(backup)) as raw:
         assert raw.execute("SELECT id, name FROM projects").fetchall() == [(project_id, "До обновления")]
 
@@ -287,5 +290,5 @@ def test_only_recent_backups_are_kept(paths: AppPaths, tmp_path: Path):
     open_database(paths.database, paths.backups, migrations=migrations).close()
     kept = sorted(p.name for p in paths.backups.iterdir())
     assert len(kept) == 5
-    assert "schema-0001" in kept[-1]
+    assert f"schema-{HEAD}" in kept[-1]
     assert not kept[-1].startswith("mexedit-2020")
