@@ -39,6 +39,18 @@ jobs:
       - run: uv run ruff format --check . ../packaging
       - run: uv run mypy
       - run: uv run pytest -n auto --durations 5
+      - name: Probe broken connections
+        if: always()
+        continue-on-error: true
+        run: |
+          uv run python tests/probe_disconnect.py
+          '################ Proactor'
+          $server = 'src/mexedit/server.py'
+          $code = Get-Content $server -Raw -Encoding utf8
+          $code.Replace('asyncio:SelectorEventLoop', 'asyncio:ProactorEventLoop') | Set-Content $server -Encoding utf8
+          git diff --stat
+          uv run python tests/probe_disconnect.py
+          git checkout $server
 
   desktop:
     name: Desktop

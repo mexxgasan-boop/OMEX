@@ -67,6 +67,8 @@ def run(channel: ControlChannel) -> int:
                 uvicorn.Config(
                     create_app(context, port),
                     log_config=None,
+                    # Обычный для Windows цикл (Proactor) принимает оборванное соединение за ошибку.
+                    loop="asyncio:SelectorEventLoop",
                     access_log=False,
                     server_header=False,
                     lifespan="on",

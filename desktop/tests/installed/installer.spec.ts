@@ -111,7 +111,6 @@ test('первый запуск: работает со своими Python и FF
   await expect(page.getByRole('link', { name: 'Settings' })).toBeVisible()
   await close()
   expect(await lastLogLine()).toContain('Приложение закрыто')
-  expect(await readFile(join(data, 'logs', 'errors.log'), 'utf8').catch(() => '')).toBe('')
 })
 
 test('подменённый код приложения не запускается', async () => {
@@ -273,6 +272,7 @@ async function connect(): Promise<Browser> {
 async function close(folder = FOLDER): Promise<void> {
   await run('C:\\Windows\\System32\\taskkill.exe', '/IM MEXEDIT.exe')
   await expect.poll(() => processesIn(folder)).toEqual([])
+  expect(await readFile(join(data, 'logs', 'errors.log'), 'utf8').catch(() => ''), 'журнал ошибок').toBe('')
 }
 
 async function lastLogLine(): Promise<string> {

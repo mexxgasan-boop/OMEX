@@ -6,7 +6,6 @@ import http.client
 import json
 import secrets
 import socket
-import struct
 import subprocess
 import sys
 import time
@@ -143,33 +142,41 @@ def read_until_closed(events: ClientConnection) -> None:
         events.recv(timeout=5)
 
 
-def test_closed_window_is_not_an_error(launch_backend):
-    """Закрываясь, окно не прощается, а обрывает соединения. В журнале ошибок этого быть не должно."""
+def test_window_closing_during_shutdown_is_not_an_error(launch_backend):
+    """Окно закрывает поток событий в то же время, когда backend получает команду завершиться."""
     backend = launch_backend()
     backend.start()
-    headers = {"Authorization": f"Bearer {backend.token}"}
-    for _ in range(10):
-        request = http.client.HTTPConnection("127.0.0.1", backend.port, timeout=30)
-        request.request("GET", "/api/health", headers=headers)
-        request.getresponse().read()
-        events = connect(
-            f"ws://127.0.0.1:{backend.port}/api/events", additional_headers=headers, origin=ORIGIN
-        )
-        break_off(request.sock)
-        break_off(events.socket)
-    assert backend.get("/api/health")[0] == 200
+    streams = [open_events(backend) for _ in range(40)]
     backend.write(b'{"cmd": "shutdown"}')
+    for stream in streams:
+        stream.sendall(CLOSE_FRAME)
+        time.sleep(0.003)
     assert backend.process.wait(START_LIMIT_S) == 0
+    for stream in streams:
+        stream.close()
     errors = backend.data_dir / "logs" / "errors.log"
     assert not errors.exists(), errors.read_text(encoding="utf-8")
 
 
-def break_off(connection: socket.socket) -> None:
-    """Закрывает соединение так же, как Windows при завершении программы: сбросом, без прощания."""
-    linger = struct.pack("HH" if sys.platform == "win32" else "ii", 1, 0)
-    connection.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, linger)
-    # shutdown здесь нельзя: он бы отправил обычное прощание.
-    socket.close(connection.detach())
+CLOSE_FRAME = b"\x88\x82\x00\x00\x00\x00\x03\xe9"
+"""Прощание WebSocket с кодом 1001: «страница закрывается»."""
+
+
+def open_events(backend: Backend) -> socket.socket:
+    stream = socket.create_connection(("127.0.0.1", backend.port), timeout=30)
+    lines = (
+        "GET /api/events HTTP/1.1",
+        f"Host: 127.0.0.1:{backend.port}",
+        f"Authorization: Bearer {backend.token}",
+        f"Origin: {ORIGIN}",
+        "Connection: Upgrade",
+        "Upgrade: websocket",
+        "Sec-WebSocket-Version: 13",
+        "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==",
+    )
+    stream.sendall("\r\n".join([*lines, "", ""]).encode())
+    assert stream.recv(4096).startswith(b"HTTP/1.1 101")
+    return stream
 
 
 def test_unknown_commands_are_ignored(launch_backend):
