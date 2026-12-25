@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from 'node:child_process'
 import { existsSync, readFileSync, statSync } from 'node:fs'
-import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, join, relative, resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { chromium, expect, test, type Browser } from '@playwright/test'
@@ -118,7 +118,7 @@ test('папка «Видео» на отключённом диске: прил
   try {
     const { page } = await start()
     await expect(page.getByText('The drive is not connected: Q:\\Записи\\MEXEDIT\\Projects')).toBeVisible()
-    await close()
+    await close({ errors: /^(.*drive_missing.*\r?\n){5}$/ })
   } finally {
     moveVideosFolder(dirname(videos))
   }
@@ -195,7 +195,7 @@ test('установка для всех пользователей', async () =
   expect(shortcutTargets(true)).toEqual([join(folder, 'MEXEDIT.exe'), join(folder, 'MEXEDIT.exe')])
 
   await start(folder)
-  await close(folder)
+  await close({ folder })
   // Обычному пользователю писать в Program Files нельзя, поэтому приложение не должно и пытаться.
   const files = await filesIn(folder)
   expect(files.delete(UNINSTALLER)).toBe(true)
@@ -282,11 +282,13 @@ async function connect(): Promise<Browser> {
   }
 }
 
-/** То же, что крестик в заголовке окна. */
-async function close(folder = FOLDER): Promise<void> {
+/** То же, что крестик в заголовке окна. После обычной работы журнал ошибок пуст. */
+async function close({ folder = FOLDER, errors = /^$/ } = {}): Promise<void> {
   await run('C:\\Windows\\System32\\taskkill.exe', '/IM MEXEDIT.exe')
   await eventually(() => expect(processesIn(folder)).toEqual([]), 15_000)
-  expect(await readFile(join(data, 'logs', 'errors.log'), 'utf8').catch(() => ''), 'журнал ошибок').toBe('')
+  const journal = join(data, 'logs', 'errors.log')
+  expect(await readFile(journal, 'utf8').catch(() => ''), 'журнал ошибок').toMatch(errors)
+  await rm(journal, { force: true })
 }
 
 async function lastLogLine(): Promise<string> {

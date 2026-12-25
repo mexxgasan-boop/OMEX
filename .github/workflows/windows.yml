@@ -66,6 +66,9 @@ jobs:
           key: runtime-${{ hashFiles('packaging/runtime.lock.json') }}
       # Проверкам из исходников отсюда нужен только FFmpeg.
       - run: npm run runtime
+      - run: uv run --project ../backend pytest ../backend/tests/test_core.py -k real_ffmpeg
+        env:
+          FFMPEG_DIR: ${{ github.workspace }}/build/runtime/ffmpeg
       - run: npm run build
       - run: npm run e2e
       - uses: actions/upload-artifact@v7

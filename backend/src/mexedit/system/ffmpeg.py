@@ -31,7 +31,7 @@ class FfmpegTools:
             return None
         match = re.match(r"ffmpeg version (\S+)", done.stdout)
         if done.returncode != 0 or not match:
-            log.error("FFmpeg не запускается (код %s): %s", done.returncode, done.stderr.strip()[-500:])
+            log.error("FFmpeg не запускается (код %s): %s", done.returncode, _reason(done.stderr))
             return None
         return match.group(1)
 
@@ -50,8 +50,13 @@ class FfmpegTools:
             log.warning("Проверка кодировщика %s не выполнена: %s", encoder, exc)
             return False
         if done.returncode != 0:
-            log.info("Кодировщик %s недоступен: %s", encoder, done.stderr.strip()[-500:])
+            log.info("Кодировщик %s недоступен: %s", encoder, _reason(done.stderr))
         return done.returncode == 0
+
+
+def _reason(stderr: str) -> str:
+    """Причину FFmpeg называет первой, дальше идут её последствия."""
+    return stderr.strip()[:500]
 
 
 def find_ffmpeg(bundled: Path | None) -> FfmpegTools | None:

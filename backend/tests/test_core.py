@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -179,13 +180,20 @@ def test_missing_nvidia_driver_is_not_an_error(monkeypatch):
 # --- FFmpeg и проверка готовности ---------------------------------------------------------------
 
 
-def test_real_ffmpeg_can_encode():
-    tools = find_ffmpeg(None)
-    if tools is None:
+def test_real_ffmpeg_can_encode(caplog):
+    """FFMPEG_DIR — папка со сборкой из поставки. Задана в задании Desktop, в Backend этой сборки нет."""
+    folder = os.environ.get("FFMPEG_DIR")
+    tools = find_ffmpeg(Path(folder) if folder else None)
+    if tools is None and not folder:
         pytest.skip("FFmpeg не установлен")
+    assert tools
+    if folder:
+        assert tools.ffmpeg.parent == Path(folder)
     assert tools.version()
     assert tools.can_encode("libx264")
-    assert not tools.can_encode("no_such_encoder")
+    with caplog.at_level(logging.INFO):
+        assert not tools.can_encode("no_such_encoder")
+    assert "Unknown encoder" in caplog.text
 
 
 def test_bundled_ffmpeg_is_preferred_but_its_absence_is_survivable(tmp_path: Path):
