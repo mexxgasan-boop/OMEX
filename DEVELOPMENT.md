@@ -60,6 +60,9 @@ $env:MEXEDIT_VIDEOS_DIR = "C:\temp\mexedit\videos"
 - **Настройки описаны один раз**, в [`schema.py`](backend/src/mexedit/settings/schema.py). Типы и пределы для
   интерфейса создаются оттуда.
 - **У ошибки есть код.** Backend возвращает код и подробности, текст на языке пользователя живёт в `i18n`.
+- **Внешние программы запускает `subprocess`** в отдельном потоке, см. [`process.py`](backend/src/mexedit/system/process.py).
+  `asyncio.create_subprocess_exec` в Windows не сработает: выбранный цикл событий его не поддерживает
+  (причина выбора — в `server.py`).
 - **Комментарии и документация — на русском**, имена в коде — на английском.
 
 ### Добавить настройку
