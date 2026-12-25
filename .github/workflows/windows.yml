@@ -113,6 +113,8 @@ jobs:
         run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
         continue-on-error: true
       - run: npm run e2e:installed
+        env:
+          KEEP_GOING: "1"
       # Временно: снимки нужно просмотреть, а хранилище артефактов недоступно из среды разработки.
       - name: Print screenshots
         if: always()

@@ -16,6 +16,7 @@ export function powershell<T = unknown>(script: string): T[] {
     {
       encoding: 'utf8',
       maxBuffer: 16 * 1024 * 1024,
+      timeout: 60_000,
     },
   )
   return JSON.parse(output) as T[]
@@ -128,11 +129,12 @@ export class Wizard {
   }
 
   #inWindow<T>(script: string): T[] {
+    // NSIS дописывает к заголовку пробел, поэтому точный поиск по имени окно не находит.
     return powershell<T>(`
       Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
-      $byName = New-Object Windows.Automation.PropertyCondition(
-        [Windows.Automation.AutomationElement]::NameProperty, ${quoted(this.#title)})
-      $window = [Windows.Automation.AutomationElement]::RootElement.FindFirst('Children', $byName)
+      $desktop = [Windows.Automation.AutomationElement]::RootElement
+      $window = $desktop.FindAll('Children', [Windows.Automation.Condition]::TrueCondition) |
+        Where-Object { "$($_.Current.Name)".Trim() -eq ${quoted(this.#title)} } | Select-Object -First 1
       if ($window) { ${script} }`)
   }
 }

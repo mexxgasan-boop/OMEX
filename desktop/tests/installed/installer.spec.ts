@@ -22,7 +22,7 @@ test.skip(
   'Только на одноразовой машине GitHub Actions',
 )
 // Это одна история от установки до удаления.
-test.describe.configure({ mode: 'serial' })
+test.describe.configure({ mode: process.env.KEEP_GOING ? 'default' : 'serial' })
 
 const BUILD = resolve('../build')
 const { version: VERSION } = JSON.parse(readFileSync('package.json', 'utf8')) as { version: string }
@@ -36,6 +36,8 @@ const FOLDER = 'C:\\Мои программы\\MEXEDIT'
 const UNINSTALLER = 'Uninstall MEXEDIT.exe'
 const CLIP = join('Мои клипы', 'clip.mp4')
 const DEBUG_PORT = 9333
+/** Windows и её антивирус, который подгружает себя в чужие процессы. */
+const SYSTEM = ['c:\\windows\\', 'c:\\programdata\\microsoft\\windows defender\\']
 
 let data: string
 let videos: string
@@ -43,6 +45,16 @@ let videos: string
 test.beforeAll(() => {
   data = join(knownFolder('LocalApplicationData'), 'MEXEDIT')
   videos = join(knownFolder('MyVideos'), 'MEXEDIT')
+})
+
+test.afterEach(async ({}, info) => {
+  if (info.status === info.expectedStatus) return
+  await photo('failure')
+  for (const name of ['desktop.log', 'backend.log', 'errors.log']) {
+    const body = await readFile(join(data, 'logs', name)).catch(() => null)
+    if (body) await info.attach(name, { body, contentType: 'text/plain' })
+  }
+  if (process.env.KEEP_GOING) await run('C:\\Windows\\System32\\taskkill.exe', '/F /T /IM MEXEDIT.exe')
 })
 
 test('тихая установка в папку с пробелом и русскими буквами', async () => {
@@ -74,7 +86,7 @@ test('первый запуск: работает со своими Python и FF
   for (const { ProcessId, Name } of processes) {
     const modules = modulesOf(ProcessId).map((path) => path.toLowerCase())
     const own = (path: string) => path.startsWith(`${FOLDER.toLowerCase()}\\`)
-    const outside = modules.filter((path) => !own(path) && !path.startsWith('c:\\windows\\'))
+    const outside = modules.filter((path) => !own(path) && !SYSTEM.some((folder) => path.startsWith(folder)))
     expect(outside, `${Name}: библиотеки не из поставки и не из Windows`).toEqual([])
     // На чистом компьютере этих библиотек в папке Windows нет. Похожая msvcp_win.dll — часть самой системы.
     const runtime = modules.filter((path) => /\\(python|vcruntime|msvcp|concrt)\d[^\\]*$/.test(path))
