@@ -17,11 +17,11 @@ import io
 import os
 import platform
 import re
+import struct
 import sys
 import tarfile
 import time
 import urllib.request
-import wave
 import zipfile
 from collections.abc import Callable
 
@@ -114,12 +114,24 @@ def face() -> dict[str, object]:
 
 
 def read_wav(data: bytes) -> tuple[np.ndarray, int]:
-    with wave.open(io.BytesIO(data)) as reader:
-        rate = reader.getframerate()
-        pcm = np.frombuffer(reader.readframes(reader.getnframes()), dtype=np.int16)
-        if reader.getnchannels() > 1:
-            pcm = pcm.reshape(-1, reader.getnchannels()).mean(axis=1)
-    return pcm.astype(np.float32) / 32768, rate
+    """Читает WAV с целыми и с плавающими отсчётами. Модуль wave понимает только целые."""
+    assert data[:4] == b"RIFF" and data[8:12] == b"WAVE"
+    position, code, channels, rate, bits = 12, 0, 0, 0, 0
+    while position + 8 <= len(data):
+        name, size = data[position : position + 4], int.from_bytes(data[position + 4 : position + 8], "little")
+        body = data[position + 8 : position + 8 + size]
+        if name == b"fmt ":
+            code, channels, rate, _, _, bits = struct.unpack("<HHIIHH", body[:16])
+        elif name == b"data":
+            if (code, bits) == (1, 16):
+                samples = np.frombuffer(body, dtype="<i2").astype(np.float32) / 32768
+            elif (code, bits) == (3, 32):
+                samples = np.frombuffer(body, dtype="<f4").astype(np.float32)
+            else:
+                raise ValueError(f"неподдерживаемый WAV: формат {code}, {bits} бит")
+            return samples.reshape(-1, channels).mean(axis=1), rate
+        position += 8 + size + size % 2
+    raise ValueError("в WAV нет данных")
 
 
 Scorer = Callable[[np.ndarray, int], float]
@@ -242,9 +254,11 @@ def word_errors(reference: list[str], hypothesis: list[str]) -> int:
 
 
 def russian_samples() -> list[tuple[np.ndarray, str]]:
-    """Берёт первые записи прямо из потока архива, не скачивая его целиком."""
-    from faster_whisper.audio import decode_audio
+    """Берёт первые записи прямо из потока архива, не скачивая его целиком.
 
+    Декодер самого faster-whisper не используется: версия 1.2.1 вызывает av.open(metadata_errors=...),
+    а в PyAV 19 этого параметра уже нет. Готовый массив модель принимает без PyAV.
+    """
     with urllib.request.urlopen(f"{FLEURS}/dev.tsv", timeout=120) as response:
         lines = response.read().decode("utf-8").splitlines()
     transcripts = {parts[1]: parts[3] for parts in (line.split("\t") for line in lines) if len(parts) > 3}
@@ -258,8 +272,9 @@ def russian_samples() -> list[tuple[np.ndarray, str]]:
             source = archive.extractfile(member) if member.isfile() else None
             if source is None or name not in transcripts:
                 continue
-            # Во FLEURS лежат WAV с плавающей точкой, стандартный модуль wave их не читает.
-            samples.append((decode_audio(io.BytesIO(source.read()), sampling_rate=16000), transcripts[name]))
+            pcm, rate = read_wav(source.read())
+            assert rate == 16000
+            samples.append((pcm, transcripts[name]))
             if len(samples) == UTTERANCES:
                 break
     return samples
