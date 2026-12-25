@@ -6,8 +6,8 @@ export interface Directories {
   logs: string
   /** Кэш и служебные файлы Chromium. Удалять можно без последствий. */
   shell: string
-  /** Системная папка «Видео»: внутри неё создаются пользовательские папки по умолчанию. */
-  videos: string
+  /** Замена системной папке «Видео». Саму её ищет backend: Electron не знает пути, если диск отключён. */
+  videos: string | null
 }
 
 export interface Environment {
@@ -17,17 +17,9 @@ export interface Environment {
   home: string
   /** %APPDATA% в Windows, ~/.config в Linux. */
   appData: string
-  videos: string
 }
 
-export function resolveDirectories({
-  platform,
-  packaged,
-  env,
-  home,
-  appData,
-  videos,
-}: Environment): Directories {
+export function resolveDirectories({ platform, packaged, env, home, appData }: Environment): Directories {
   // Модели и база занимают гигабайты, поэтому в Windows им место в Local, а не в Roaming:
   // содержимое Roaming в корпоративных сетях копируется на сервер при каждом входе.
   const local = platform === 'win32' ? (env.LOCALAPPDATA ?? join(home, 'AppData', 'Local')) : appData
@@ -38,6 +30,6 @@ export function resolveDirectories({
     data,
     logs: join(data, 'logs'),
     shell: join(data, 'shell'),
-    videos: overrides.videos ?? videos,
+    videos: overrides.videos ?? null,
   }
 }

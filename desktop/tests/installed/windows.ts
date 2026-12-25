@@ -86,6 +86,12 @@ export function knownFolder(name: 'LocalApplicationData' | 'MyVideos'): string {
   return path
 }
 
+/** Переносит папку «Видео» в другое место, как вкладка «Расположение» в её свойствах. */
+export const moveVideosFolder = (path: string) =>
+  powershell(`
+    $key = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders'
+    Set-ItemProperty $key 'My Video' ${quoted(path)} -Type ExpandString`)
+
 /** Действия с окнами. Своих команд для этого у PowerShell нет. */
 const USER32 = `
   Add-Type -Namespace Native -Name User32 -MemberDefinition '

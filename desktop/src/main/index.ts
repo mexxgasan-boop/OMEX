@@ -23,7 +23,6 @@ const directories = resolveDirectories({
   env: process.env,
   home: app.getPath('home'),
   appData: app.getPath('appData'),
-  videos: app.getPath('videos'),
 })
 const log = createLogger({ file: join(directories.logs, 'desktop.log'), echo: !app.isPackaged })
 

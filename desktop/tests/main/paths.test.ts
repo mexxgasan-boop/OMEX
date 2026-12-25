@@ -6,10 +6,9 @@ import { resolveDirectories, type Environment } from '../../src/main/paths'
 const base: Environment = {
   platform: 'win32',
   packaged: true,
-  env: { LOCALAPPDATA: 'L', MEXEDIT_DATA_DIR: 'чужая' },
+  env: { LOCALAPPDATA: 'L', MEXEDIT_DATA_DIR: 'чужая', MEXEDIT_VIDEOS_DIR: 'чужое видео' },
   home: 'H',
   appData: 'R',
-  videos: 'V',
 }
 
 describe('папки приложения', () => {
@@ -18,7 +17,7 @@ describe('папки приложения', () => {
       data: join('L', 'MEXEDIT'),
       logs: join('L', 'MEXEDIT', 'logs'),
       shell: join('L', 'MEXEDIT', 'shell'),
-      videos: 'V',
+      videos: null,
     })
   })
 
@@ -27,8 +26,9 @@ describe('папки приложения', () => {
   })
 
   it('подменяются только при запуске из исходников', () => {
-    const { data } = resolveDirectories({ ...base, packaged: false })
+    const { data, videos } = resolveDirectories({ ...base, packaged: false })
     expect(data).toBe('чужая')
+    expect(videos).toBe('чужое видео')
   })
 })
 

@@ -15,6 +15,7 @@ from mexedit.settings.service import SettingsService
 from mexedit.system.checks import SystemChecks
 from mexedit.system.ffmpeg import find_ffmpeg
 from mexedit.system.hardware import Hardware
+from mexedit.system.known_folders import videos_folder
 
 log = logging.getLogger("mexedit")
 
@@ -33,7 +34,8 @@ class AppContext:
     def start(cls, config: LaunchConfig, paths: AppPaths) -> AppContext:
         events = EventBus()
         db = open_database(paths.database, paths.backups)
-        settings = SettingsService(db, default_settings(config.videos_dir, paths.data_dir), events)
+        defaults = default_settings(config.videos_dir or videos_folder(), paths.data_dir)
+        settings = SettingsService(db, defaults, events)
         _create_default_folders(settings)
         hardware = Hardware()
         checks = SystemChecks(hardware.info(), find_ffmpeg(config.ffmpeg_dir))

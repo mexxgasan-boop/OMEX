@@ -1,13 +1,14 @@
 import { execFileSync, spawn } from 'node:child_process'
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
-import { join, relative, resolve } from 'node:path'
+import { dirname, join, relative, resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { chromium, expect, test, type Browser } from '@playwright/test'
 import { AppWindow } from '../support/app-window'
 import {
   knownFolder,
   modulesOf,
+  moveVideosFolder,
   processesIn,
   quoted,
   run,
@@ -112,6 +113,17 @@ test('первый запуск: работает со своими Python и FF
   expect(await lastLogLine()).toContain('Приложение закрыто')
 })
 
+test('папка «Видео» на отключённом диске: приложение работает и сообщает об этом', async () => {
+  moveVideosFolder('Q:\\Записи')
+  try {
+    const { page } = await start()
+    await expect(page.getByText('The drive is not connected: Q:\\Записи\\MEXEDIT\\Projects')).toBeVisible()
+    await close()
+  } finally {
+    moveVideosFolder(dirname(videos))
+  }
+})
+
 test('подменённый код приложения не запускается', async () => {
   const archive = join(FOLDER, 'resources', 'app.asar')
   const original = await readFile(archive)
@@ -167,9 +179,11 @@ test('занятый файл: удаление отменяется, прило
 
 test('удаление оставляет видео, проекты и настройки', async () => {
   await run(join(FOLDER, UNINSTALLER), '/currentuser /S')
-  await expect.poll(uninstallEntries, { timeout: 60_000 }).toEqual([])
-  await expect.poll(async () => [...(await filesIn(FOLDER)).keys()]).toEqual([CLIP])
-  expect(shortcutTargets()).toEqual(['', ''])
+  await eventually(async () => {
+    expect(uninstallEntries()).toEqual([])
+    expect([...(await filesIn(FOLDER)).keys()]).toEqual([CLIP])
+    expect(shortcutTargets()).toEqual(['', ''])
+  })
   expect(existsSync(join(data, 'mexedit.db'))).toBe(true)
   expect(await readdir(videos)).toHaveLength(5)
 })
@@ -188,9 +202,11 @@ test('установка для всех пользователей', async () =
   expect(files).toEqual(await filesIn(PACKED))
 
   await run(join(folder, UNINSTALLER), '/allusers /S')
-  await expect.poll(uninstallEntries, { timeout: 60_000 }).toEqual([])
-  await expect.poll(() => existsSync(folder)).toBe(false)
-  expect(shortcutTargets(true)).toEqual(['', ''])
+  await eventually(() => {
+    expect(uninstallEntries()).toEqual([])
+    expect(existsSync(folder)).toBe(false)
+    expect(shortcutTargets(true)).toEqual(['', ''])
+  })
   expect(existsSync(join(data, 'mexedit.db')), 'проекты и настройки').toBe(true)
 })
 
@@ -212,8 +228,7 @@ test('мастер: выбор папки, запуск, удаление вме
 
   // Приложение запускает сам мастер.
   const folder = join(chosen, 'MEXEDIT')
-  const names = () => processesIn(folder).map(({ Name }) => Name)
-  await expect.poll(names, { timeout: 60_000 }).toContain('python.exe')
+  await eventually(() => expect(processesIn(folder).map(({ Name }) => Name)).toContain('python.exe'))
   await sleep(3000)
   await photo('launched')
 
@@ -230,7 +245,7 @@ test('мастер: выбор папки, запуск, удаление вме
   await photo('uninstall-3-finish')
   removal.press(1)
 
-  await expect.poll(() => existsSync(folder)).toBe(false)
+  await eventually(() => expect(existsSync(folder)).toBe(false))
   expect(existsSync(data), 'проекты и настройки').toBe(false)
   expect(await readdir(videos), 'видео не удаляются никогда').toHaveLength(5)
 })
@@ -270,7 +285,7 @@ async function connect(): Promise<Browser> {
 /** То же, что крестик в заголовке окна. */
 async function close(folder = FOLDER): Promise<void> {
   await run('C:\\Windows\\System32\\taskkill.exe', '/IM MEXEDIT.exe')
-  await expect.poll(() => processesIn(folder)).toEqual([])
+  await eventually(() => expect(processesIn(folder)).toEqual([]), 15_000)
   expect(await readFile(join(data, 'logs', 'errors.log'), 'utf8').catch(() => ''), 'журнал ошибок').toBe('')
 }
 
@@ -279,9 +294,14 @@ async function lastLogLine(): Promise<string> {
   return log.trimEnd().split('\n').at(-1) ?? ''
 }
 
-async function shows(wizard: Wizard, text: string, timeout = 30_000): Promise<void> {
-  await expect.poll(() => wizard.text(), { timeout }).toContain(text)
-}
+const shows = (wizard: Wizard, text: string, timeout = 30_000) =>
+  eventually(() => expect(wizard.text()).toContain(text), timeout)
+
+/**
+ * Ждёт, пока условие выполнится. Исключение здесь тоже повод повторить: файлы, окна и ключи реестра
+ * исчезают прямо во время чтения.
+ */
+const eventually = (condition: () => unknown, timeout = 60_000) => expect(condition).toPass({ timeout })
 
 /** Снимок всего экрана: рамку окна и окна установщика иначе не увидеть. */
 async function photo(name: string): Promise<void> {

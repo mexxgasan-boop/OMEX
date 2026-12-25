@@ -9,7 +9,8 @@ from pathlib import Path
 import pytest
 from sqlalchemy import select
 
-from mexedit.core.config import AppPaths
+from mexedit.core.config import AppPaths, LaunchConfig
+from mexedit.core.context import AppContext
 from mexedit.core.errors import AppError
 from mexedit.core.events import EventBus
 from mexedit.db.database import open_database
@@ -17,6 +18,7 @@ from mexedit.db.models import UserSetting
 from mexedit.settings.folders import inspect_folder, prepare_folder
 from mexedit.settings.schema import Settings, default_settings
 from mexedit.settings.service import SettingsInvalidError, SettingsService
+from mexedit.system.known_folders import videos_folder
 
 
 @pytest.fixture
@@ -204,6 +206,23 @@ def test_failed_folder_choice_changes_nothing(service, db, tmp_path):
     assert service.current.storage.clips_dir == before
     assert service.current.video.fps == 60
     assert stored(db) == {}
+
+
+def test_system_videos_folder_is_known(caplog):
+    assert videos_folder().is_absolute()
+    assert not caplog.records
+
+
+def test_starts_without_the_videos_folder(launch: LaunchConfig, paths, tmp_path, monkeypatch):
+    """Папку «Видео» перенесли на другой диск, а он отключён. Место для файлов не подменяется молча."""
+    unavailable = tmp_path / "диск"
+    unavailable.write_text("здесь нельзя создать папку")
+    monkeypatch.setattr("mexedit.core.context.videos_folder", lambda: unavailable)
+    context = AppContext.start(launch.model_copy(update={"videos_dir": None}), paths)
+    try:
+        assert context.settings.current.storage.projects_dir == unavailable / "MEXEDIT" / "Projects"
+    finally:
+        context.close()
 
 
 def test_missing_folder_is_reported_with_free_space(tmp_path):

@@ -10,7 +10,8 @@ import type { BackendCommand } from './runtime'
 
 export interface LaunchParameters {
   data_dir: string
-  videos_dir: string
+  /** null — папку «Видео» найдёт backend. */
+  videos_dir: string | null
   allowed_origins: string[]
   log_level?: 'debug' | 'info' | 'warning'
 }

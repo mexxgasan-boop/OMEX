@@ -20,7 +20,8 @@ class LaunchConfig(BaseModel):
 
     token: SecretStr
     data_dir: Path
-    videos_dir: Path
+    videos_dir: Path | None = None
+    """Замена системной папке «Видео»: нужна проверкам и разработке."""
     ffmpeg_dir: Path | None = None
     allowed_origins: tuple[str, ...] = Field(min_length=1)
     log_level: Literal["debug", "info", "warning"] = "info"
