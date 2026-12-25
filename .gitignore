@@ -1,0 +1,58 @@
+# --- Unreal Engine: всё, что движок пересоздаёт сам ---
+/Binaries/
+/Intermediate/
+/DerivedDataCache/
+/Saved/
+/Build/*/FileOpenOrder/
+/Plugins/**/Binaries/
+/Plugins/**/Intermediate/
+/Builds/
+
+# Файлы решений генерируются из .uproject
+*.sln
+*.slnx
+*.suo
+*.VC.db
+*.VC.opendb
+*.opensdf
+*.sdf
+*.xcodeproj
+*.xcworkspace
+.vs/
+.vscode/
+.idea/
+*.code-workspace
+
+# --- Содержимое, которое нельзя выкладывать как исходники ---
+# Манекен и анимации Epic копируются из установленного движка скриптом
+# Tools/Windows/30-BuildTestMap.ps1. Лицензия разрешает использовать их в игре,
+# но не раздавать отдельно из публичного репозитория.
+/Content/Characters/Mannequins/
+/Content/LevelPrototyping/
+
+# --- Секреты и локальные настройки ---
+*.pfx
+*.snk
+.env
+.env.*
+**/steam_appid.txt
+**/ssfn*
+config.vdf
+/Tools/Steam/*.local.vdf
+.claude/settings.local.json
+
+# --- Сборка автотестов ядра (CMake) ---
+/Tests/Core/build*/
+/Tests/Core/out/
+
+# --- Python / Blender ---
+__pycache__/
+*.pyc
+.venv/
+*.blend1
+*.blend2
+
+# --- ОС ---
+.DS_Store
+Thumbs.db
+desktop.ini
