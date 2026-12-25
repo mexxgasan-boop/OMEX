@@ -1,6 +1,7 @@
 import { execFileSync, spawn } from 'node:child_process'
+import { once } from 'node:events'
 import { existsSync, readFileSync, statSync } from 'node:fs'
-import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, open, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, join, relative, resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { chromium, expect, test, type Browser } from '@playwright/test'
@@ -132,9 +133,15 @@ test('подменённый код приложения не запускает
   expect(position).toBeGreaterThan(0)
   changed.write('ПРИЛОЖЕНИЕ', position)
   await writeFile(archive, changed)
+  const report = test.info().outputPath('output.txt')
+  const output = await open(report, 'w')
   try {
-    expect(await run(join(FOLDER, 'MEXEDIT.exe'), '')).not.toBe(0)
+    const app = spawn(join(FOLDER, 'MEXEDIT.exe'), { stdio: ['ignore', output.fd, output.fd] })
+    await once(app, 'exit')
+    expect(app.exitCode).not.toBe(0)
+    expect(await readFile(report, 'utf8')).toContain('ASAR Integrity Violation')
   } finally {
+    await output.close()
     await writeFile(archive, original)
   }
 })
