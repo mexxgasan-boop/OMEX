@@ -1,0 +1,790 @@
+{
+ "meshes": {
+  "SM_Barrel": {
+   "min": [
+    -30.1,
+    -30.1,
+    0.0
+   ],
+   "max": [
+    30.1,
+    30.1,
+    88.2
+   ],
+   "triangles": 1980,
+   "slots": [
+    "Paint",
+    "Steel"
+   ]
+  },
+  "SM_Crate": {
+   "min": [
+    -50.1,
+    -32.3,
+    1.0
+   ],
+   "max": [
+    50.1,
+    32.3,
+    57.7
+   ],
+   "triangles": 1216,
+   "slots": [
+    "Wood",
+    "Rope",
+    "Steel"
+   ]
+  },
+  "SM_Door": {
+   "min": [
+    -10.6,
+    -3.1,
+    1.3
+   ],
+   "max": [
+    10.6,
+    99.2,
+    208.8
+   ],
+   "triangles": 2874,
+   "slots": [
+    "Paint",
+    "Rubber",
+    "Steel"
+   ]
+  },
+  "SM_Flag_Pole": {
+   "min": [
+    -4.4,
+    -6.3,
+    -60.0
+   ],
+   "max": [
+    49.0,
+    9.1,
+    232.0
+   ],
+   "triangles": 4540,
+   "slots": [
+    "Wood",
+    "Flag",
+    "Snow"
+   ]
+  },
+  "SM_Fuel_Can": {
+   "min": [
+    -17.5,
+    -8.9,
+    -0.0
+   ],
+   "max": [
+    17.5,
+    8.9,
+    45.1
+   ],
+   "triangles": 2484,
+   "slots": [
+    "Paint",
+    "Steel"
+   ]
+  },
+  "SM_Generator": {
+   "min": [
+    -63.9,
+    -36.3,
+    0.0
+   ],
+   "max": [
+    63.9,
+    36.9,
+    96.0
+   ],
+   "triangles": 5842,
+   "slots": [
+    "Paint",
+    "Rubber",
+    "Steel",
+    "Engine",
+    "Gauge",
+    "Pilot_Lamp",
+    "Burnt_Steel"
+   ]
+  },
+  "SM_Heater": {
+   "min": [
+    -12.3,
+    -34.0,
+    0.0
+   ],
+   "max": [
+    12.3,
+    47.4,
+    59.0
+   ],
+   "triangles": 2292,
+   "slots": [
+    "Paint",
+    "Rubber",
+    "Pilot_Lamp",
+    "Steel"
+   ]
+  },
+  "SM_Hut": {
+   "min": [
+    -429.8,
+    -302.1,
+    -26.0
+   ],
+   "max": [
+    352.0,
+    302.0,
+    390.0
+   ],
+   "triangles": 25616,
+   "slots": [
+    "Floor",
+    "Trim",
+    "Inner",
+    "Siding",
+    "Window_Glass",
+    "Ice",
+    "Rubber",
+    "Roof",
+    "Snow",
+    "Steel"
+   ]
+  },
+  "SM_Lamp": {
+   "min": [
+    -8.2,
+    -8.2,
+    -21.4
+   ],
+   "max": [
+    8.2,
+    8.2,
+    0.0
+   ],
+   "triangles": 2256,
+   "slots": [
+    "Paint",
+    "Lamp_Glass",
+    "Steel"
+   ]
+  },
+  "SM_Mast": {
+   "min": [
+    -930.0,
+    -819.4,
+    -40.0
+   ],
+   "max": [
+    490.0,
+    819.4,
+    2660.0
+   ],
+   "triangles": 6552,
+   "slots": [
+    "Mast_Paint",
+    "Concrete",
+    "Steel",
+    "Beacon_Glass"
+   ]
+  },
+  "SM_Ridge": {
+   "min": [
+    -123000.0,
+    -123000.0,
+    -605.9
+   ],
+   "max": [
+    123000.0,
+    123000.0,
+    23120.1
+   ],
+   "triangles": 81000,
+   "slots": [
+    "Rock_Snow"
+   ]
+  },
+  "SM_Rock_01": {
+   "min": [
+    -166.0,
+    -145.3,
+    -133.6
+   ],
+   "max": [
+    154.9,
+    152.7,
+    247.6
+   ],
+   "triangles": 20480,
+   "slots": [
+    "Rock_Snow"
+   ]
+  },
+  "SM_Rock_02": {
+   "min": [
+    -139.3,
+    -97.5,
+    -71.0
+   ],
+   "max": [
+    122.0,
+    122.7,
+    250.2
+   ],
+   "triangles": 20480,
+   "slots": [
+    "Rock_Snow"
+   ]
+  },
+  "SM_Rock_03": {
+   "min": [
+    -135.8,
+    -123.2,
+    -47.4
+   ],
+   "max": [
+    128.5,
+    164.0,
+    157.3
+   ],
+   "triangles": 20480,
+   "slots": [
+    "Rock_Snow"
+   ]
+  },
+  "SM_Shelf": {
+   "min": [
+    -59.8,
+    -22.8,
+    0.0
+   ],
+   "max": [
+    59.8,
+    22.8,
+    190.0
+   ],
+   "triangles": 1400,
+   "slots": [
+    "Steel",
+    "Cardboard",
+    "Tin"
+   ]
+  },
+  "SM_Snowfield": {
+   "min": [
+    -1599.3,
+    -1600.4,
+    -700.4
+   ],
+   "max": [
+    1598.9,
+    1600.3,
+    700.4
+   ],
+   "triangles": 14000,
+   "slots": [
+    "Snowfield"
+   ]
+  },
+  "SM_Table": {
+   "min": [
+    -75.0,
+    -34.7,
+    0.0
+   ],
+   "max": [
+    75.0,
+    34.7,
+    74.7
+   ],
+   "triangles": 616,
+   "slots": [
+    "Wood",
+    "Steel"
+   ]
+  },
+  "SM_Terrain": {
+   "min": [
+    -51096.4,
+    -49896.4,
+    -110.7
+   ],
+   "max": [
+    49896.4,
+    49896.4,
+    2610.4
+   ],
+   "triangles": 205568,
+   "slots": [
+    "Snow_Ground"
+   ]
+  }
+ },
+ "layout": [
+  {
+   "mesh": "SM_Terrain",
+   "location": [
+    0,
+    0,
+    0
+   ],
+   "rotation": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "scale": 1.0
+  },
+  {
+   "mesh": "SM_Ridge",
+   "location": [
+    0,
+    0,
+    0
+   ],
+   "rotation": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "scale": 1.0
+  },
+  {
+   "mesh": "SM_Hut",
+   "location": [
+    0,
+    0,
+    0
+   ],
+   "rotation": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "scale": 1.0
+  },
+  {
+   "mesh": "SM_Table",
+   "location": [
+    90,
+    -212,
+    10.0
+   ],
+   "rotation": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "scale": 1.0
+  },
+  {
+   "mesh": "SM_Shelf",
+   "location": [
+    272,
+    60,
+    10.0
+   ],
+   "rotation": [
+    0.0,
+    90,
+    0.0
+   ],
+   "scale": 1.0
+  },
+  {
+   "mesh": "SM_Heater",
+   "location": [
+    -120,
+    238,
+    10.0
+   ],
+   "rotation": [
+    0.0,
+    90,
+    0.0
+   ],
+   "scale": 1.0
+  },
+  {
+   "mesh": "SM_Crate",
+   "location": [
+    235,
+    -195,
+    10.0
+   ],
+   "rotation": [
+    0.0,
+    8,
+    0.0
+   ],
+   "scale": 1.0
+  },
+  {
+   "mesh": "SM_Crate",
+   "location": [
+    232,
+    -196,
+    67.0
+   ],
+   "rotation": [
+    0.0,
+    -5,
+    0.0
+   ],
+   "scale": 0.72
+  },
+  {
+   "mesh": "SM_Barrel",
+   "location": [
+    -250,
+    395,
+    -6.0
+   ],
+   "rotation": [
+    0.0,
+    20,
+    0.0
+   ],
+   "scale": 1.0
+  },
+  {
+   "mesh": "SM_Barrel",
+   "location": [
+    -186,
+    418,
+    -6.0
+   ],
+   "rotation": [
+    0.0,
+    130,
+    0.0
+   ],
+   "scale": 1.0
+  },
+  {
+   "mesh": "SM_Barrel",
+   "location": [
+    -214,
+    478,
+    -6.0
+   ],
+   "rotation": [
+    0.0,
+    250,
+    0.0
+   ],
+   "scale": 1.0
+  },
+  {
+   "mesh": "SM_Barrel",
+   "location": [
+    -118,
+    540,
+    -9.0
+   ],
+   "rotation": [
+    0.0,
+    35,
+    90
+   ],
+   "scale": 1.0
+  },
+  {
+   "mesh": "SM_Crate",
+   "location": [
+    -690,
+    -575,
+    -9.0
+   ],
+   "rotation": [
+    0.0,
+    24,
+    0.0
+   ],
+   "scale": 1.0
+  },
+  {
+   "mesh": "SM_Crate",
+   "location": [
+    -420,
+    -345,
+    -4.6
+   ],
+   "rotation": [
+    0.0,
+    -12,
+    0.0
+   ],
+   "scale": 1.0
+  },
+  {
+   "mesh": "SM_Mast",
+   "location": [
+    640,
+    -1350,
+    -1.8
+   ],
+   "rotation": [
+    0.0,
+    14,
+    0.0
+   ],
+   "scale": 1.0
+  },
+  {
+   "mesh": "SM_Flag_Pole",
+   "location": [
+    -2650.0,
+    -192.3,
+    -6.2
+   ],
+   "rotation": [
+    0.0,
+    -36.0,
+    0.0
+   ],
+   "scale": 1.0
+  },
+  {
+   "mesh": "SM_Flag_Pole",
+   "location": [
+    -2250.0,
+    -190.1,
+    -10.1
+   ],
+   "rotation": [
+    0.0,
+    -21.6,
+    0.0
+   ],
+   "scale": 1.0
+  },
+  {
+   "mesh": "SM_Flag_Pole",
+   "location": [
+    -1850.0,
+    -128.6,
+    -2.2
+   ],
+   "rotation": [
+    0.0,
+    -25.4,
+    0.0
+   ],
+   "scale": 1.0
+  },
+  {
+   "mesh": "SM_Flag_Pole",
+   "location": [
+    -1450.0,
+    -118.8,
+    -2.2
+   ],
+   "rotation": [
+    0.0,
+    -29.9,
+    0.0
+   ],
+   "scale": 1.0
+  },
+  {
+   "mesh": "SM_Flag_Pole",
+   "location": [
+    -1050.0,
+    -78.5,
+    -4.5
+   ],
+   "rotation": [
+    0.0,
+    -28.3,
+    0.0
+   ],
+   "scale": 1.0
+  },
+  {
+   "mesh": "SM_Flag_Pole",
+   "location": [
+    -650.0,
+    -110.0,
+    -4.0
+   ],
+   "rotation": [
+    0.0,
+    -29.9,
+    0.0
+   ],
+   "scale": 1.0
+  },
+  {
+   "mesh": "SM_Rock_02",
+   "location": [
+    -1650,
+    900,
+    -38.9
+   ],
+   "rotation": [
+    0.0,
+    209.0,
+    0.0
+   ],
+   "scale": 1.0
+  },
+  {
+   "mesh": "SM_Rock_03",
+   "location": [
+    -1480,
+    1080,
+    -18.0
+   ],
+   "rotation": [
+    0.0,
+    27.2,
+    0.0
+   ],
+   "scale": 0.55
+  },
+  {
+   "mesh": "SM_Rock_02",
+   "location": [
+    1500,
+    1300,
+    -70.9
+   ],
+   "rotation": [
+    0.0,
+    238.1,
+    0.0
+   ],
+   "scale": 1.7
+  },
+  {
+   "mesh": "SM_Rock_02",
+   "location": [
+    -2300,
+    -1500,
+    -58.1
+   ],
+   "rotation": [
+    0.0,
+    42.8,
+    0.0
+   ],
+   "scale": 1.35
+  },
+  {
+   "mesh": "SM_Rock_02",
+   "location": [
+    2600,
+    -600,
+    -99.9
+   ],
+   "rotation": [
+    0.0,
+    246.9,
+    0.0
+   ],
+   "scale": 2.2
+  },
+  {
+   "mesh": "SM_Rock_02",
+   "location": [
+    -700,
+    2600,
+    -109.9
+   ],
+   "rotation": [
+    0.0,
+    236.5,
+    0.0
+   ],
+   "scale": 2.6
+  },
+  {
+   "mesh": "SM_Rock_02",
+   "location": [
+    -900,
+    2950,
+    -58.1
+   ],
+   "rotation": [
+    0.0,
+    112.6,
+    0.0
+   ],
+   "scale": 1.5
+  },
+  {
+   "mesh": "SM_Rock_01",
+   "location": [
+    400,
+    -4200,
+    -157.4
+   ],
+   "rotation": [
+    0.0,
+    183.7,
+    0.0
+   ],
+   "scale": 3.2
+  },
+  {
+   "mesh": "SM_Rock_02",
+   "location": [
+    5200,
+    2600,
+    -147.5
+   ],
+   "rotation": [
+    0.0,
+    45.3,
+    0.0
+   ],
+   "scale": 4.0
+  },
+  {
+   "mesh": "SM_Rock_02",
+   "location": [
+    -5200,
+    2200,
+    -154.8
+   ],
+   "rotation": [
+    0.0,
+    17.1,
+    0.0
+   ],
+   "scale": 3.0
+  },
+  {
+   "mesh": "SM_Rock_03",
+   "location": [
+    -6100,
+    -3100,
+    -142.2
+   ],
+   "rotation": [
+    0.0,
+    324.4,
+    0.0
+   ],
+   "scale": 3.6
+  },
+  {
+   "mesh": "SM_Rock_01",
+   "location": [
+    3800,
+    5600,
+    -166.6
+   ],
+   "rotation": [
+    0.0,
+    252.3,
+    0.0
+   ],
+   "scale": 4.4
+  }
+ ]
+}
