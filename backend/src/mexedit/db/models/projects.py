@@ -50,6 +50,9 @@ class SignalKind(enum.StrEnum):
 
 class Project(Timestamps, Base):
     __tablename__ = "projects"
+    # По номеру проекта окно помнит место просмотра, а на диске лежит обложка. Номер удалённого проекта
+    # не должен достаться следующему, а без этой настройки SQLite отдаёт его сразу же.
+    __table_args__ = ({"sqlite_autoincrement": True},)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(200))

@@ -100,6 +100,7 @@ export function project(
       path: `D:\\Записи\\Стрим ${id}.mkv`,
       file_name: `Стрим ${id}.mkv`,
       file_size: 5.7 * 1024 ** 3,
+      version: `v${id}`,
       missing: false,
       container: 'mkv',
       duration_ms: 7_200_000,

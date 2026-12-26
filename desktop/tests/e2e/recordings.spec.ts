@@ -1,4 +1,4 @@
-import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, join, parse } from 'node:path'
 import { CODECS, damage, makeLongRecording, makeRecording, makeText } from '../support/recordings'
 import { expect, test, type MexeditApp, type Workspace } from './app'
@@ -109,8 +109,8 @@ test('негодные файлы отклоняются с объяснение
 test('после перезапуска всё на месте, перенесённые файлы находятся заново', async ({ launch, workspace }) => {
   const folder = await recordingsFolder(workspace)
   const [direct, copied] = [join(folder, 'Стрим 25 декабря.mp4'), join(folder, 'Стрим 26 декабря.avi')]
-  await makeRecording(direct, CODECS.h264, 30)
-  await makeRecording(copied, CODECS.mpeg4, 24)
+  await makeRecording(direct)
+  await makeRecording(copied, CODECS.mpeg4, { seconds: 24 })
 
   const first = await (await launch()).ready()
   await add(first, direct, copied)
@@ -153,6 +153,48 @@ test('после перезапуска всё на месте, перенесё
   await app.page.getByRole('alertdialog').getByRole('button', { name: 'Удалить проект' }).click()
   await expect(app.main.getByRole('listitem')).toHaveCount(1)
   expect((await stat(moved(copied))).size, 'файл записи').toBeGreaterThan(0)
+})
+
+test('если файл записи заменили, окно показывает новый, а не прежний', async ({ launch, workspace }) => {
+  // OBS перекладывает MKV в MP4 и предлагает удалить исходный. Цвета здесь другие, чтобы файлы различались.
+  const folder = await recordingsFolder(workspace)
+  const [before, after] = [join(folder, 'стрим.mkv'), join(folder, 'стрим.mp4')]
+  await makeRecording(before)
+  await makeRecording(after, CODECS.h264, { colors: ['blue', 'lime', 'red'] })
+
+  const app = await (await launch()).ready()
+  await add(app, before)
+  await app.openProject('стрим')
+  await app.showsFrame('красный')
+
+  await app.open('История проектов')
+  await rm(before)
+  await app.openProject('стрим')
+  await app.answerDialog(after)
+  await app.main.getByRole('button', { name: 'Указать новое место' }).click()
+  await app.showsFrame('синий')
+})
+
+test('после двух перемоток подряд на экране последнее место, а не предпоследнее', async ({
+  launch,
+  workspace,
+}) => {
+  const path = join(await recordingsFolder(workspace), 'стрим.mp4')
+  await makeRecording(path)
+  const app = await (await launch()).ready()
+  await add(app, path)
+  await app.openProject('стрим')
+  await app.showsFrame('красный')
+  // Chromium теряет второй кадр не каждый раз, поэтому одной попытки мало.
+  for (let attempt = 0; attempt < 8; attempt++) {
+    await app.page.getByTestId('video').evaluate(async (video: HTMLVideoElement) => {
+      for (const seconds of [5, 25]) {
+        video.currentTime = seconds
+        await new Promise((done) => video.addEventListener('seeked', done, { once: true }))
+      }
+    })
+    await app.showsFrame('синий')
+  }
 })
 
 test('запись на 6 часов: просмотр сразу, проверка переживает остановку и перезапуск', async ({

@@ -119,7 +119,11 @@ class ProjectService:
         with self._db.session() as session:
             # Одной командой: по частям база не даст удалить запись, пока на ней держатся клипы.
             session.execute(delete(Project).where(Project.id == project_id))
-        self._cover_file(project_id).unlink(missing_ok=True)
+        try:
+            self._cover_file(project_id).unlink(missing_ok=True)
+        except OSError as exc:
+            # Windows не удаляет файл, который сейчас читают. Проекта уже нет, а обложка никому не мешает.
+            log.info("Обложка проекта %s осталась на диске: %s", project_id, exc)
         log.info("Удалён проект %s", project_id)
 
     # --- Файлы ----------------------------------------------------------------------------------

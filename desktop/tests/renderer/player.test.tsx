@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Recording } from '../../src/renderer/src/api/types'
 import { useProjects } from '../../src/renderer/src/state/projects'
@@ -28,6 +28,7 @@ const open = (recording: Partial<Recording> = {}) =>
   openApp('/history/1', {
     'GET /api/projects': () => [project(1, { recording })],
     'POST /api/projects/1/open': () => project(1, { recording }),
+    'DELETE /api/projects/1': () => undefined,
   })
 
 /** Запись дошла до этого места внутри своего источника. */
@@ -44,9 +45,9 @@ const loaded = (videoWidth: number) => {
 describe('что показывает окно', () => {
   it('сам файл, если его формат окну знаком', async () => {
     await open()
-    expect(video().src).toBe(`${URL}/video#t=0`)
+    expect(video().src).toBe(`${URL}/video?v=v1#t=0`)
     loaded(1920)
-    expect(video().src).toBe(`${URL}/video#t=0`)
+    expect(video().src).toBe(`${URL}/video?v=v1#t=0`)
     expect(screen.getByRole('status', { name: 'Видео загружается' })).toBeTruthy()
     fireEvent.canPlay(video())
     expect(screen.queryByRole('status', { name: 'Видео загружается' })).toBeNull()
@@ -54,13 +55,13 @@ describe('что показывает окно', () => {
 
   it('лёгкую копию, если формат незнаком', async () => {
     await open({ playable: false })
-    expect(video().src).toBe(`${URL}/preview?start=0`)
+    expect(video().src).toBe(`${URL}/preview?v=v1&start=0`)
   })
 
   it('копию, если в файле не нашлось картинки', async () => {
     await open()
     loaded(0)
-    expect(video().src).toBe(`${URL}/preview?start=0`)
+    expect(video().src).toBe(`${URL}/preview?v=v1&start=0`)
   })
 
   it('копию с того же места, если файл перестал читаться, а не вышла и она — сообщение', async () => {
@@ -68,7 +69,7 @@ describe('что показывает окно', () => {
     fireEvent.click(video())
     reach(90)
     fireEvent.error(video())
-    expect(video().src).toBe(`${URL}/preview?start=90`)
+    expect(video().src).toBe(`${URL}/preview?v=v1&start=90`)
     expect(video().autoplay).toBe(true)
     expect(screen.queryByText(/^Это место записи показать не удалось/)).toBeNull()
 
@@ -133,9 +134,9 @@ describe('управление', () => {
     // Прежняя копия ещё идёт, но стрелку времени назад не тянет.
     reach(11)
     expect(shown()).toBe('0:25 / 2:00:00')
-    expect(video().src).toBe(`${URL}/preview?start=0`)
+    expect(video().src).toBe(`${URL}/preview?v=v1&start=0`)
     wait(50)
-    expect(video().src).toBe(`${URL}/preview?start=25`)
+    expect(video().src).toBe(`${URL}/preview?v=v1&start=25`)
     // У новой копии своё время, и оно идёт с нуля.
     reach(2)
     expect(shown()).toBe('0:27 / 2:00:00')
@@ -173,11 +174,11 @@ describe('место просмотра', () => {
     reach(90)
     cleanup()
     await open()
-    expect(video().src).toBe(`${URL}/video#t=90`)
+    expect(video().src).toBe(`${URL}/video?v=v1#t=90`)
     expect(shown()).toBe('1:30 / 2:00:00')
     cleanup()
     await open({ playable: false })
-    expect(video().src).toBe(`${URL}/preview?start=90`)
+    expect(video().src).toBe(`${URL}/preview?v=v1&start=90`)
   })
 
   it('забывается, когда запись досмотрена', async () => {
@@ -187,7 +188,16 @@ describe('место просмотра', () => {
     fireEvent.ended(video())
     cleanup()
     await open()
-    expect(video().src).toBe(`${URL}/video#t=0`)
+    expect(video().src).toBe(`${URL}/video?v=v1#t=0`)
+  })
+
+  it('удаляется вместе с проектом', async () => {
+    const { user } = await open()
+    reach(90)
+    await user.click(screen.getByRole('button', { name: 'Удалить проект' }))
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Удалить проект' }))
+    await waitFor(() => expect(screen.queryByTestId('video')).toBeNull())
+    expect(Object.keys(localStorage).filter((key) => key.startsWith('position'))).toEqual([])
   })
 
   it('после конца «Воспроизвести» начинает сначала', async () => {

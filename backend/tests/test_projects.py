@@ -78,7 +78,7 @@ def test_cover_is_a_picture(client: TestClient, video: Path):
     project_id = add(client, video)["project"]["id"]
     cover = client.get(f"/api/projects/{project_id}/cover")
     assert cover.headers["content-type"] == "image/jpeg"
-    assert cover.headers["cache-control"] == "no-cache"
+    assert cover.headers["cache-control"] == "no-store"
     assert cover.content.startswith(b"\xff\xd8")
 
 
@@ -161,6 +161,7 @@ def test_video_is_served_from_any_place(client: TestClient, video: Path):
     whole = client.get(url)
     assert (whole.status_code, whole.headers["accept-ranges"]) == (200, "bytes")
     assert whole.headers["content-type"] == "video/mp4"
+    assert whole.headers["cache-control"] == "no-store", "куски записи не должны оседать в кэше браузера"
     assert whole.content == data
     part = client.get(url, headers={"Range": "bytes=1000-1999"})
     assert (part.status_code, part.content) == (206, data[1000:2000])
@@ -231,7 +232,8 @@ def test_hours_long_recording(client: TestClient, samples: Samples):
 
 
 def test_moved_recording_is_noticed_and_can_be_shown_again(client: TestClient, video: Path, tmp_path: Path):
-    project_id = checked(client, add(client, video)["project"]["id"])["id"]
+    before = checked(client, add(client, video)["project"]["id"])
+    project_id = before["id"]
     moved = tmp_path / "Архив" / "стрим.mp4"
     moved.parent.mkdir()
     shutil.move(video, moved)
@@ -243,7 +245,11 @@ def test_moved_recording_is_noticed_and_can_be_shown_again(client: TestClient, v
 
     found = client.post(f"/api/projects/{project_id}/relocate", json={"path": str(moved)}).json()
     assert (found["project"]["recording"]["missing"], found["others"]) == (False, 0)
-    assert found["project"]["recording"]["path"] == str(moved)
+    assert found["project"]["recording"] == {
+        **before["recording"],
+        "path": str(moved),
+        "file_name": moved.name,
+    }
     assert client.get(f"/api/projects/{project_id}/video").status_code == 200
 
 
@@ -258,12 +264,15 @@ def test_another_recording_is_not_accepted_instead(client: TestClient, samples: 
 
 def test_repacked_recording_is_accepted(client: TestClient, samples: Samples, video: Path):
     """OBS умеет перекладывать MKV в MP4 и предлагает удалить исходный файл."""
-    project_id = checked(client, add(client, video)["project"]["id"])["id"]
+    before = checked(client, add(client, video)["project"]["id"])
+    project_id = before["id"]
     repacked = video.with_suffix(".mkv")
     samples.run("-i", video, "-c", "copy", repacked)
     video.unlink()
     answer = client.post(f"/api/projects/{project_id}/relocate", json={"path": str(repacked)})
-    assert answer.json()["project"]["recording"]["container"] == "mkv"
+    after = answer.json()["project"]["recording"]
+    assert after["container"] == "mkv"
+    assert after["version"] != before["recording"]["version"], "браузер не должен помнить прежний файл"
     assert checked(client, project_id)["recording"]["damage"] == []
 
 
@@ -330,6 +339,20 @@ def test_deleting_project_keeps_the_recording(client: TestClient, context, video
     assert video.read_bytes() == before
     assert list(context.paths.covers.iterdir()) == []
     assert refusal(client.get(f"/api/projects/{project_id}")) == "project_not_found"
+
+
+def test_project_is_deleted_even_while_its_cover_is_being_read(client: TestClient, context, video: Path):
+    project_id = add(client, video)["project"]["id"]
+    with (context.paths.covers / f"{project_id}.jpg").open("rb"):
+        assert client.delete(f"/api/projects/{project_id}").status_code == 204
+    assert client.get("/api/projects").json() == []
+
+
+def test_number_of_deleted_project_goes_to_nobody_else(client: TestClient, video: Path):
+    """По номеру окно помнит место просмотра и показанные кадры: у новой записи всё это должно быть своё."""
+    first = add(client, video)["project"]["id"]
+    client.delete(f"/api/projects/{first}")
+    assert add(client, video)["project"]["id"] > first
 
 
 def test_deleting_project_stops_its_check(client: TestClient, samples: Samples):

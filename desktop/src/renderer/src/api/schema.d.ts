@@ -668,6 +668,8 @@ export interface components {
             path: string;
             /** Playable */
             playable: boolean;
+            /** Version */
+            version: string;
             /** Video Codec */
             video_codec: string;
             /** Width */

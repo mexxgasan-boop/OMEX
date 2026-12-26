@@ -127,8 +127,14 @@ def _upgrade(
     connection.rollback()
     backup = None if is_new else _backup(path, backups, f"schema-{current}")
     try:
+        # SQLite меняет таблицу, пересоздавая её. Со включёнными ключами удаление старой удалило бы каскадом
+        # и все строки, которые на неё ссылаются, поэтому связи проверяются после обновления.
+        connection.exec_driver_sql("PRAGMA foreign_keys = OFF")
         command.upgrade(config, "head")
+        if lost := connection.exec_driver_sql("PRAGMA foreign_key_check").first():
+            raise RuntimeError(f"потеряны связи: {lost}")
         connection.commit()
+        connection.exec_driver_sql("PRAGMA foreign_keys = ON")
     except Exception as exc:
         log.exception("Обновление схемы %s -> %s не удалось", current, head)
         connection.rollback()

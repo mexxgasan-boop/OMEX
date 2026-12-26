@@ -1,7 +1,7 @@
 import { clsx } from 'clsx'
 import { Film } from 'lucide-react'
 import { useState } from 'react'
-import { projectUrl } from '../api/client'
+import { contentUrl } from '../api/client'
 import type { Project } from '../api/types'
 import { useFormat } from '../i18n/format'
 import { useBackendPort } from '../state/backend'
@@ -10,7 +10,7 @@ import { useBackendPort } from '../state/backend'
 export function Cover({ project, className }: { project: Project; className?: string }) {
   const format = useFormat()
   const port = useBackendPort()
-  const url = port === null ? null : projectUrl(port, project.id, 'cover')
+  const url = port === null ? null : contentUrl(port, project, 'cover')
   const [brokenUrl, setBrokenUrl] = useState<string | null>(null)
   return (
     <span

@@ -300,6 +300,8 @@ def test_database_of_version_0_1_is_upgraded(paths: AppPaths, tmp_path: Path):
         source = session.get_one(Project, 7).sources[0]
         assert (source.id, source.path, source.interrupted, source.damage) == (8, "/стрим.mp4", False, [])
         assert [(job.id, job.kind) for job in source.jobs] == [(9, JobKind.ANALYSIS)]
+        session.delete(source.project)
+    assert add_source(database)[0] == 8, "номер удалённого проекта не используется повторно"
     database.close()
 
 
@@ -322,19 +324,21 @@ def test_upgrade_keeps_data_and_makes_a_backup(paths: AppPaths, tmp_path: Path):
         assert raw.execute("SELECT id, name FROM projects").fetchall() == [(project_id, "До обновления")]
 
 
-def test_failed_upgrade_restores_the_previous_database(paths: AppPaths, tmp_path: Path):
+@pytest.mark.parametrize(
+    "body",
+    [
+        "    op.execute('DROP TABLE clips')\n    raise RuntimeError('сбой')",
+        "    op.execute('DELETE FROM projects')",
+    ],
+    ids=["сбой", "записи без проектов"],
+)
+def test_failed_upgrade_restores_the_previous_database(paths: AppPaths, tmp_path: Path, body: str):
     old = open_database(paths.database, paths.backups)
     add_source(old, "Ценный проект")
     old.close()
 
-    broken = next_migration(
-        tmp_path,
-        "    op.execute('DELETE FROM projects')\n"
-        "    op.execute('DROP TABLE clips')\n"
-        "    raise RuntimeError('сбой')",
-    )
     with pytest.raises(StartupError) as caught:
-        open_database(paths.database, paths.backups, migrations=broken)
+        open_database(paths.database, paths.backups, migrations=next_migration(tmp_path, body))
     assert caught.value.code == "database_migration_failed"
 
     restored = open_database(paths.database, paths.backups)

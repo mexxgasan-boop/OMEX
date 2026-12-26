@@ -1,6 +1,6 @@
 import createClient, { type Client } from 'openapi-fetch'
 import type { paths } from './schema'
-import type { ErrorInfo } from './types'
+import type { ErrorInfo, Project } from './types'
 
 type Api = Client<paths>
 
@@ -26,9 +26,17 @@ export function setApiPort(port: number | null): void {
   client = port === null ? null : createClient<paths>({ baseUrl: `http://127.0.0.1:${port}` })
 }
 
-/** Адрес картинки или видео для <img> и <video>. */
-export const projectUrl = (port: number, projectId: number, content: string) =>
-  `http://127.0.0.1:${port}/api/projects/${projectId}/${content}`
+/**
+ * Адрес обложки, самой записи или её лёгкой копии для <img> и <video>.
+ *
+ * Файл у проекта может смениться: например, OBS переложил MKV в MP4. Поэтому в адресе есть и приметы
+ * содержимого: по одному номеру проекта браузер показал бы прежний файл, который ещё помнит.
+ */
+export const contentUrl = (
+  port: number,
+  { id, recording }: Project,
+  content: 'cover' | 'video' | 'preview',
+) => `http://127.0.0.1:${port}/api/projects/${id}/${content}?v=${recording.version}`
 
 interface Answer<T> {
   data?: T

@@ -27,6 +27,8 @@ class Recording(OutputModel):
     path: str
     file_name: str
     file_size: int
+    version: str
+    """Приметы содержимого. Входят в адрес видео, чтобы браузер не показал под ним другую запись."""
     missing: bool
     """На прежнем месте файла нет или там теперь другой файл."""
     container: str
@@ -51,6 +53,7 @@ class Recording(OutputModel):
             path=source.path,
             file_name=path.name,
             file_size=source.file_size,
+            version=(source.fingerprint or "")[:16],
             missing=source.status is SourceStatus.MISSING,
             container=source.container,
             duration_ms=source.duration_ms,

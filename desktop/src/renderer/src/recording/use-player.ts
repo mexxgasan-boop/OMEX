@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type RefObject, type VideoHTMLAttributes } from 'react'
-import { projectUrl } from '../api/client'
+import { contentUrl } from '../api/client'
 import type { Project } from '../api/types'
 import { loadProjects } from '../state/projects'
 import { forgetPosition, readPosition, savePosition } from '../state/positions'
@@ -12,9 +12,10 @@ type Source = { kind: 'file' } | { kind: 'copy'; fromMs: number }
 
 /** Перемотка клавишами приходит часто, а каждая новая копия — это запуск FFmpeg. */
 const COPY_DELAY_MS = 250
-const SAVE_EVERY_MS = 5_000
 /** Конец дорожек и длительность записи расходятся на доли секунды. */
 const END_MS = 2_000
+/** Экран подтверждает кадр за одно-два обновления, занятый компьютер — позже. */
+const RESEND_MS = 500
 
 export interface Player {
   videoRef: RefObject<HTMLVideoElement | null>
@@ -31,8 +32,22 @@ export interface Player {
   retry: () => void
 }
 
+/**
+ * Пока экран не подтвердил прежний кадр, новый Chromium отбрасывает, а на паузе сам его уже не повторяет:
+ * время новое, картинка старая. Каждая подписка на кадры заставляет его отправить текущий кадр ещё раз.
+ */
+function resendFrame(element: HTMLVideoElement): void {
+  const until = performance.now() + RESEND_MS
+  const again = () => {
+    element.requestVideoFrameCallback(() => undefined)
+    if (performance.now() < until) requestAnimationFrame(again)
+  }
+  again()
+}
+
 /** Просмотр записи проекта. Меняется порт или проект — нужен новый экземпляр: место он запоминает сам. */
-export function usePlayer({ id, recording }: Project, port: number): Player {
+export function usePlayer(project: Project, port: number): Player {
+  const { id, recording } = project
   const lastMs = recording.duration_ms
   const videoRef = useRef<HTMLVideoElement>(null)
   const [startMs] = useState(() => {
@@ -49,13 +64,12 @@ export function usePlayer({ id, recording }: Project, port: number): Player {
   const [busy, setBusy] = useState(true)
   const [broken, setBroken] = useState(false)
   const nextCopy = useRef<ReturnType<typeof setTimeout>>(undefined)
-  const savedMs = useRef(startMs)
   const latestMs = useRef(startMs)
 
   const url =
     source.kind === 'file'
-      ? `${projectUrl(port, id, 'video')}#t=${startMs / 1000}`
-      : `${projectUrl(port, id, 'preview')}?start=${source.fromMs / 1000}`
+      ? `${contentUrl(port, project, 'video')}#t=${startMs / 1000}`
+      : `${contentUrl(port, project, 'preview')}&start=${source.fromMs / 1000}`
 
   useEffect(() => {
     const element = videoRef.current
@@ -68,19 +82,11 @@ export function usePlayer({ id, recording }: Project, port: number): Player {
     }
   }, [url])
 
-  useEffect(
-    () => () => {
-      clearTimeout(nextCopy.current)
-      if (latestMs.current > 0) savePosition(id, latestMs.current)
-    },
-    [id],
-  )
+  useEffect(() => () => clearTimeout(nextCopy.current), [])
 
   function moveTo(ms: number) {
     latestMs.current = ms
     setPositionMs(ms)
-    if (Math.abs(ms - savedMs.current) < SAVE_EVERY_MS) return
-    savedMs.current = ms
     savePosition(id, ms)
   }
 
@@ -160,7 +166,10 @@ export function usePlayer({ id, recording }: Project, port: number): Player {
     onPause: () => setPlaying(false),
     onWaiting: () => setBusy(true),
     onSeeking: () => setBusy(true),
-    onSeeked: () => setBusy(false),
+    onSeeked: ({ currentTarget }) => {
+      setBusy(false)
+      resendFrame(currentTarget)
+    },
     onCanPlay: () => setBusy(false),
     onPlaying: () => setBusy(false),
     onEnded: () => {

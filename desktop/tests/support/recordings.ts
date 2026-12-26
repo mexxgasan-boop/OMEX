@@ -26,9 +26,15 @@ export const CODECS = {
   onlySound: ['-vn', '-c:a', 'libmp3lame'],
 }
 
+const COLORS = ['red', 'lime', 'blue']
+
 /** Запись, у которой каждая треть своего цвета: красная, зелёная, синяя. По кадру видно, с какого он места. */
-export async function makeRecording(path: string, codecs = CODECS.h264, seconds = 30, size = '320x180') {
-  const parts = ['red', 'lime', 'blue'].map((color) => `color=${color}:s=${size}:r=10:d=${seconds / 3}`)
+export async function makeRecording(
+  path: string,
+  codecs = CODECS.h264,
+  { seconds = 30, size = '320x180', colors = COLORS } = {},
+) {
+  const parts = colors.map((color) => `color=${color}:s=${size}:r=10:d=${seconds / 3}`)
   const picture = `${parts.map((part, index) => `${part}[p${index}]`).join(';')};[p0][p1][p2]concat=n=3`
   const sound = `sine=frequency=440:sample_rate=48000:duration=${seconds}`
   await ffmpeg('-f', 'lavfi', '-i', picture, '-f', 'lavfi', '-i', sound, ...codecs, path)
@@ -37,7 +43,7 @@ export async function makeRecording(path: string, codecs = CODECS.h264, seconds 
 /** Многочасовая запись: одна и та же минута повторяется без перекодирования, поэтому это быстро. */
 export async function makeLongRecording(path: string, minute: string, hours: number) {
   // Сжатие с потерями добавляет к звуку доли секунды, и за сотни повторов цвета сбились бы с минут.
-  await makeRecording(minute, [...X264, '-c:a', 'flac', '-ar', '8000'], 60, '160x90')
+  await makeRecording(minute, [...X264, '-c:a', 'flac', '-ar', '8000'], { seconds: 60, size: '160x90' })
   await ffmpeg('-stream_loop', String(hours * 60 - 1), '-i', minute, '-c', 'copy', path)
 }
 

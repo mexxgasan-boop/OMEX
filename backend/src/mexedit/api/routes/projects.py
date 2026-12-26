@@ -22,6 +22,9 @@ from mexedit.projects.service import NAME_LENGTH
 
 router = APIRouter(prefix="/api/projects", tags=["projects"])
 
+_NOT_STORED = {"Cache-Control": "no-store"}
+"""Иначе браузер складывал бы куски записей в свой кэш, и они остались бы на диске после удаления проекта."""
+
 
 class FileRequest(BaseModel):
     path: str
@@ -68,9 +71,8 @@ def relocate_recording(project_id: int, request: FileRequest, context: Context) 
 
 @router.get("/{project_id}/cover", response_class=FileResponse)
 def cover(project_id: int, context: Context) -> FileResponse:
-    # После удаления проекта его номер достаётся новому, и старая картинка из кэша была бы чужой.
-    headers = {"Cache-Control": "no-cache"}
-    return FileResponse(context.projects.cover(project_id), media_type="image/jpeg", headers=headers)
+    path = context.projects.cover(project_id)
+    return FileResponse(path, media_type="image/jpeg", headers=_NOT_STORED)
 
 
 @router.get("/{project_id}/video", response_class=FileResponse)
@@ -79,7 +81,8 @@ def video(project_id: int, context: Context) -> FileResponse:
     recording = context.projects.recording(project_id)
     if recording.container not in MEDIA_TYPES:
         raise AppError("video_not_playable", f"окно не открывает формат {recording.container}")
-    return FileResponse(recording.path, media_type=MEDIA_TYPES[recording.container])
+    media_type = MEDIA_TYPES[recording.container]
+    return FileResponse(recording.path, media_type=media_type, headers=_NOT_STORED)
 
 
 @router.get("/{project_id}/preview", response_class=StreamingResponse)
