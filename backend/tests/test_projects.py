@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import shutil
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -10,10 +11,12 @@ from pathlib import Path
 import psutil
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import event, update
 
-from mexedit.db.models import Clip, EventType, JobStatus, Project
+from mexedit.db.models import AnalysisJob, Clip, EventType, JobStatus, Project, SourceVideo
+from mexedit.media import fmp4
 from mexedit.system.process import run_tool
-from samples import AAC, H264, Samples
+from samples import AAC, H264, IN_PARTS, Samples
 
 LIMIT_S = 60
 
@@ -65,13 +68,37 @@ def test_added_recording_is_described_and_checked(client: TestClient, video: Pat
     assert recording["duration_ms"] == pytest.approx(4000, abs=100)
     assert (recording["container"], recording["video_codec"]) == ("mp4", "h264")
     assert [track["codec"] for track in recording["audio_tracks"]] == ["aac"]
-    assert recording["bit_rate"] > 1000
+    assert recording["bit_rate"] == pytest.approx(video.stat().st_size * 8 / 4, rel=0.03)
     assert (recording["playable"], recording["missing"], recording["interrupted"]) == (True, False, False)
 
     done = checked(client, project["id"])
     assert done["check"]["progress"] == 1
     assert done["recording"]["damage"] == []
     assert client.get("/api/projects").json() == [done]
+
+
+@pytest.mark.parametrize("number", [1, 2, 3, 4])
+@pytest.mark.parametrize("address", ["/api/projects", "/api/projects/1"])
+def test_answer_describes_one_moment(client: TestClient, context, video: Path, address: str, number: int):
+    """Проверка заканчивается, пока читается проект. «Готово» без найденных повреждений было бы неправдой."""
+    checked(client, add(client, video)["project"]["id"])
+
+    def become(status: JobStatus, damage: list[dict]) -> None:
+        with context.db.session() as session:
+            session.execute(update(AnalysisJob).values(status=status))
+            session.execute(update(SourceVideo).values(damage=damage))
+
+    reads = itertools.count(1)
+
+    @event.listens_for(context.db.engine, "before_cursor_execute")
+    def finish(_connection, _cursor, statement: str, *_rest) -> None:
+        if statement.startswith("SELECT") and next(reads) == number:
+            become(JobStatus.COMPLETED, [{"start_ms": 1000, "end_ms": 2000}])
+
+    become(JobStatus.RUNNING, [])
+    answer = client.get(address).json()
+    project = answer[0] if isinstance(answer, list) else answer
+    assert (project["check"]["status"] == "completed") == bool(project["recording"]["damage"])
 
 
 def test_cover_is_a_picture(client: TestClient, video: Path):
@@ -143,8 +170,70 @@ def test_damage_is_reported_after_the_check(client: TestClient, samples: Samples
     assert client.get(f"/api/projects/{project['id']}/video").status_code == 200
 
 
-def test_interrupted_recording_is_usable(client: TestClient, samples: Samples):
-    cut = samples.interrupted("obs закрылся.mkv", samples.video("двадцать секунд.mkv", seconds=20))
+@pytest.mark.parametrize(
+    ("numbers", "seconds", "expected"),
+    [
+        ((10,), 60, [(20, 22)]),
+        # Две части подряд и ещё одна вдали от них.
+        ((5, 6, 20), 60, [(10, 14), (40, 42)]),
+        # Сколько длилась последняя часть, узнать уже неоткуда.
+        ((29,), 58, [(58, 58)]),
+        ((), 60, []),
+    ],
+)
+def test_check_steps_over_broken_parts(
+    client: TestClient, samples: Samples, numbers: tuple[int, ...], seconds: int, expected: list
+):
+    """На такой части FFmpeg останавливается без ошибки, хотя следующие целы."""
+    path = samples.minute_in_parts(f"сбой диска {numbers}.mp4", *numbers)
+    recording = checked(client, add(client, path)["project"]["id"])["recording"]
+    assert recording["duration_ms"] == pytest.approx(seconds * 1000, abs=100)
+    assert recording["bit_rate"] == pytest.approx(path.stat().st_size * 8 / seconds, rel=0.01)
+    places = [(damage["start_ms"] / 1000, damage["end_ms"] / 1000) for damage in recording["damage"]]
+    assert places == [pytest.approx(place, abs=0.6) for place in expected]
+
+
+@pytest.mark.parametrize("filler", [b"\0", b"\x55"], ids=["нули", "мусор"])
+@pytest.mark.parametrize("lost", ["сектор диска", "вся часть", "всё, кроме заголовка", "одна дорожка"])
+def test_part_skipped_by_ffmpeg_is_reported(client: TestClient, samples: Samples, lost: str, filler: bytes):
+    """Чаще всего сбой оставляет нули. Такую часть FFmpeg пропускает и ничего об этом не говорит."""
+    path = samples.minute_in_parts(f"сбой: {lost} {filler[0]}.mp4")
+    found = fmp4.read(path)
+    assert found is not None
+    data, (start, following) = bytearray(path.read_bytes()), found.places[10:12]
+    tables_end = data.index(b"mdat", start) - 4
+    first, last = {
+        "сектор диска": (start, start + 4096),
+        "вся часть": (start, following),
+        "всё, кроме заголовка": (start + 8, tables_end),
+        "одна дорожка": (data.rindex(b"traf", start, tables_end) - 4, tables_end),
+    }[lost]
+    data[first:last] = filler * (last - first)
+    path.write_bytes(data)
+    recording = checked(client, add(client, path)["project"]["id"])["recording"]
+    assert recording["duration_ms"] == pytest.approx(60_000, abs=100)
+    (damage,) = recording["damage"]
+    assert (damage["start_ms"], damage["end_ms"]) == (
+        pytest.approx(20_000, abs=600),
+        pytest.approx(22_000, abs=600),
+    )
+
+
+def test_part_lost_in_interrupted_recording_is_reported(client: TestClient, samples: Samples):
+    """Указателя нет, поэтому после испорченной части FFmpeg не читает ничего."""
+    path = samples.minute_in_parts("сбой за сбоем.mp4", 10)
+    path.write_bytes(path.read_bytes()[: path.stat().st_size * 3 // 4])
+    recording = checked(client, add(client, path)["project"]["id"])["recording"]
+    assert recording["interrupted"]
+    assert recording["duration_ms"] == pytest.approx(45_000, abs=2_000)
+    (damage,) = recording["damage"]
+    assert damage["start_ms"] == pytest.approx(20_000, abs=600)
+    assert damage["end_ms"] == recording["duration_ms"]
+
+
+@pytest.mark.parametrize("suffix", ["mkv", "mp4"])
+def test_interrupted_recording_is_usable(client: TestClient, samples: Samples, suffix: str):
+    cut = samples.interrupted(f"obs закрылся.{suffix}", samples.video("двадцать секунд.mkv", seconds=20))
     project = checked(client, add(client, cut)["project"]["id"])
     recording = project["recording"]
     assert (recording["interrupted"], recording["playable"]) == (True, False)
@@ -169,10 +258,10 @@ def test_video_is_served_from_any_place(client: TestClient, video: Path):
     assert client.get(url, headers={"Range": f"bytes={len(data)}-"}).status_code == 416
 
 
-@pytest.mark.parametrize("name", ["старая.avi", "трансляция.ts", "трансляция.flv"])
+@pytest.mark.parametrize("name", ["старая.avi", "трансляция.ts", "трансляция.flv", "частями.mp4"])
 def test_light_copy_is_made_on_the_fly(client: TestClient, samples: Samples, tmp_path: Path, name: str):
-    codecs = ("-c:v", "mpeg4", "-c:a", "libmp3lame") if name.endswith("avi") else (*H264, *AAC)
-    project = add(client, samples.video(name, *codecs))["project"]
+    codecs = {".avi": ("-c:v", "mpeg4", "-c:a", "libmp3lame"), ".mp4": (*H264, *AAC, *IN_PARTS)}
+    project = add(client, samples.video(name, *codecs.get(Path(name).suffix, (*H264, *AAC))))["project"]
     assert project["recording"]["playable"] is False
     assert refusal(client.get(f"/api/projects/{project['id']}/video")) == "video_not_playable"
 

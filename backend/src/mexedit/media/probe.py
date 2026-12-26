@@ -14,7 +14,7 @@ from typing import Any
 from pydantic import BaseModel, Field, ValidationError
 
 from mexedit.core.errors import AppError
-from mexedit.media import flv, matroska
+from mexedit.media import flv, fmp4, matroska
 from mexedit.media.source import input_options
 from mexedit.system.ffmpeg import FfmpegTools, reason
 from mexedit.system.process import run_tool
@@ -22,7 +22,7 @@ from mexedit.system.process import run_tool
 log = logging.getLogger("mexedit.video")
 
 _TIMEOUT_S = 180
-"""Обычно хватает долей секунды. Но у MP4, который OBS пишет частями, оглавление разбросано по всему
+"""Обычно хватает долей секунды. Но у оборванного MP4, записанного частями, оглавление разбросано по всему
 файлу, и жёсткий диск собирает его минуту и дольше."""
 _MAX_FPS = 1000
 _MAX_KBIT_S = 20_000_000
@@ -93,8 +93,12 @@ def probe(tools: FfmpegTools, path: Path) -> VideoInfo:
         raise AppError("video_undecodable", f"кодек видео неизвестен: {path}", details=details)
     sounds = [stream for stream in answer.streams if stream.codec_type == "audio"]
     container = _container(answer.format.format_name, path.suffix.lower())
-    declared = round((answer.format.duration or picture.duration or 0) * 1000)
-    duration, interrupted = _length(tools, path, container, declared)
+    if parts := fmp4.read(path):
+        container = "fmov" if container == "mov" else "fmp4"
+        duration, interrupted = parts.duration_ms, parts.interrupted
+    else:
+        declared = round((answer.format.duration or picture.duration or 0) * 1000)
+        duration, interrupted = _length(tools, path, container, declared)
     if duration <= 0:
         raise _refusal(path, "длительность неизвестна")
     turned = any(abs(int(data.get("rotation", 0))) % 180 == 90 for data in picture.side_data_list)

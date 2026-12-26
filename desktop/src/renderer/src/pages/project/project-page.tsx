@@ -133,7 +133,8 @@ function Viewer({ project, port }: { project: Project; port: number }) {
       <Player recording={project.recording} player={player} />
       {damage.length > 0 && (
         <Panel title={t('project.damage')} hint={t('project.damageHint')}>
-          <ul className="flex flex-wrap gap-2 px-5 pb-4">
+          {/* Как и в самом просмотре, щелчок не забирает фокус: следующий пробел должен запустить запись. */}
+          <ul className="flex flex-wrap gap-2 px-5 pb-4" onMouseDown={(event) => event.preventDefault()}>
             {damage.map(({ start_ms, end_ms }) => (
               <li key={start_ms}>
                 <button

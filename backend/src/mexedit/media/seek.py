@@ -13,8 +13,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO
 
-from mexedit.media import flv, matroska
-from mexedit.media.source import CONTAINERS, input_options
+from mexedit.media import flv, fmp4, matroska
+from mexedit.media.source import CONTAINERS, input_options, piece
 
 _PREROLL_MS = 10_000
 """Найденное место почти всегда между ключевыми кадрами, а раскодировать можно только со следующего."""
@@ -44,7 +44,13 @@ def open_at(path: Path, container: str, moment_ms: int, *, interrupted: bool) ->
         return cut
     # Здесь FFmpeg находит место сам, но попадает между ключевыми кадрами.
     start_ms = early_ms if container in ("ts", "mpg") else moment_ms
-    return Opening(["-ss", f"{start_ms / 1000:.3f}", *input_options(path)], start_ms)
+    parts = fmp4.read(path)
+    target_ms = parts.seek_target(start_ms) if parts else start_ms
+    options = ["-ss", f"{target_ms / 1000:.3f}", *input_options(path, parts)]
+    if target_ms != start_ms:
+        # Время всё равно отсчитывается от нужного места, и кадры до него FFmpeg отбрасывает.
+        options = ["-itsoffset", f"{(target_ms - start_ms) / 1000:.3f}", *options]
+    return Opening(options, start_ms)
 
 
 def _cut(path: Path, container: str, moment_ms: int) -> Opening | None:
@@ -63,7 +69,7 @@ def _cut(path: Path, container: str, moment_ms: int) -> Opening | None:
     if found is None:
         return None
     offset, time = found
-    parts = (_part(path, 0, data_start), _part(path, offset, size))
+    parts = (piece(path, 0, data_start), piece(path, offset, size))
     options = ["-protocol_whitelist", "file,subfile,concat", "-format_whitelist", CONTAINERS]
     return Opening([*options, "-i", "concat:" + "|".join(parts)], (time - begins) * unit_ns // 1_000_000)
 
@@ -91,7 +97,3 @@ def _next(file: BinaryIO, find: _Find, start: int, limit: int) -> tuple[int, int
         if found := find(data, 0):
             return start + found[0], found[1]
     return None
-
-
-def _part(path: Path, start: int, end: int) -> str:
-    return f"subfile,,start,{start},end,{end},,:file:{path}"

@@ -1,6 +1,6 @@
 """Проверка записи целиком: где данные не читаются и есть ли у неё конец (раздел 3.3 ТЗ).
 
-Декодируются все ключевые кадры и весь звук. Это в десятки раз быстрее полного декодирования, а сбой
+Декодируются все ключевые кадры и весь звук. Это в двадцать раз быстрее полного декодирования, а сбой
 длиннее пары секунд хотя бы один из них заденет.
 """
 
@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from mexedit.core.schema import OutputModel
+from mexedit.media.fmp4 import Fragments
 from mexedit.media.seek import Opening
 from mexedit.media.source import input_options
 from mexedit.system.ffmpeg import FfmpegTools
@@ -47,10 +48,14 @@ class Damage(OutputModel):
     end_ms: int
 
 
-def reaches(tools: FfmpegTools, path: Path, moment_ms: int) -> bool:
+def reaches(tools: FfmpegTools, path: Path, moment_ms: int, parts: Fragments | None = None) -> bool:
     """Есть ли в файле данные после этого момента. Читается только его конец, поэтому это быстро."""
+    if parts and (target_ms := parts.seek_target(moment_ms)) != moment_ms:
+        if target_ms < moment_ms:
+            return False
+        moment_ms = target_ms
     moment = moment_ms / 1000
-    args = ["-v", "error", "-read_intervals", f"{moment:.3f}%", *input_options(path)]
+    args = ["-v", "error", "-read_intervals", f"{moment:.3f}%", *input_options(path, parts)]
     args += ["-show_entries", "packet=pts_time,dts_time", "-of", "csv=p=0"]
     try:
         done = run_tool(tools.ffprobe, args, timeout=_END_TIMEOUT_S)
@@ -84,6 +89,8 @@ class Scan:
     start_ms: int = 0
     """Место, с которого продолжается прерванная проверка."""
     damage: list[Damage] = field(default_factory=list)
+    parts: Fragments | None = None
+    """Об испорченных частях FFmpeg молчит, поэтому каждую проверяет сам Scan."""
     origin_ms: int = 0
     """Место, с которого открыта запись: отсюда FFmpeg отсчитывает время."""
     position_ms: int = field(init=False)
@@ -106,6 +113,7 @@ class Scan:
             moment_ms = self.origin_ms + round(_seconds(match[1]) * 1000)
             warm = warm or moment_ms >= self.start_ms
             if self.position_ms < moment_ms <= self.duration_ms + _LATE_MS:
+                self._check_parts(moment_ms)
                 self.position_ms = moment_ms
                 if self._failed_ms is not None and moment_ms >= self._failed_ms + _SETTLE_MS:
                     self._report(moment_ms)
@@ -120,21 +128,31 @@ class Scan:
 
     def finish(self, *, interrupted: bool, end_lost: bool = False) -> int:
         """Подводит итог и возвращает настоящую длительность записи."""
-        if interrupted:
+        if interrupted and not end_lost:
             # Последний кадр оборван на полуслове. Это не повреждение: запись просто не дописана.
             if self.damage and self.position_ms - self.damage[-1].end_ms < _NEAR_MS:
                 self.damage.pop()
             return max(self.position_ms, self.duration_ms)
+        self._check_parts(self.duration_ms + 1)
         if end_lost and self._failed_ms is None:
             self._failed_ms = self.position_ms
         if self._failed_ms is not None:
             self._report(self.duration_ms)
         return self.duration_ms
 
+    def _check_parts(self, end_ms: int) -> None:
+        """Проверяет части между прежним местом и новым: сейчас они ещё в памяти компьютера."""
+        for start_ms, stop_ms in self.parts.broken(self.position_ms, end_ms) if self.parts else ():
+            self._add(start_ms, stop_ms)
+
     def _report(self, end_ms: int) -> None:
         start_ms, self._failed_ms = self._failed_ms or 0, None
+        self._add(start_ms, end_ms)
+
+    def _add(self, start_ms: int, end_ms: int) -> None:
         if self.damage and start_ms - self.damage[-1].end_ms <= _NEAR_MS:
-            start_ms = self.damage.pop().start_ms
+            last = self.damage.pop()
+            start_ms, end_ms = min(start_ms, last.start_ms), max(end_ms, last.end_ms)
         self.damage.append(Damage(start_ms=start_ms, end_ms=end_ms))
 
 

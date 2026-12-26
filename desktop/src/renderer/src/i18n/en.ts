@@ -194,6 +194,7 @@ export const en: Translation = {
     resolution: 'Resolution',
     frameRate: 'FPS',
     format: 'Format',
+    fragmented: 'Fragmented {{format}}',
     videoCodec: 'Video codec',
     bitRate: 'Bitrate',
     megabits: '{{value}} Mbps',

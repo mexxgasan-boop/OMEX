@@ -14,6 +14,8 @@ type Source = { kind: 'file' } | { kind: 'copy'; fromMs: number }
 const COPY_DELAY_MS = 250
 /** Конец дорожек и длительность записи расходятся на доли секунды. */
 const END_MS = 2_000
+/** Конец копии — это последний целый кадр, а место после него уже испорчено. */
+const STEP_OVER_MS = 500
 /** Экран подтверждает кадр за одно-два обновления, занятый компьютер — позже. */
 const RESEND_MS = 500
 
@@ -49,10 +51,12 @@ function resendFrame(element: HTMLVideoElement): void {
 export function usePlayer(project: Project, port: number): Player {
   const { id, recording } = project
   const lastMs = recording.duration_ms
+  /** Последнее место, с которого есть что показать: копия, начатая после последнего кадра, пуста. */
+  const lastStart = (kind: Source['kind']) => Math.max(0, lastMs - (kind === 'copy' ? END_MS : 1))
   const videoRef = useRef<HTMLVideoElement>(null)
   const [startMs] = useState(() => {
     const saved = readPosition(id)
-    return saved < lastMs ? saved : 0
+    return saved < lastMs ? Math.min(saved, lastStart(recording.playable ? 'file' : 'copy')) : 0
   })
   const [source, setSource] = useState<Source>(() =>
     recording.playable ? { kind: 'file' } : { kind: 'copy', fromMs: startMs },
@@ -90,13 +94,17 @@ export function usePlayer(project: Project, port: number): Player {
     savePosition(id, ms)
   }
 
-  function startCopy(fromMs: number) {
+  function startCopy(ms: number) {
+    const fromMs = Math.min(ms, lastStart('copy'))
+    moveTo(fromMs)
     setBusy(true)
     setSource({ kind: 'copy', fromMs })
   }
 
   function seek(ms: number) {
-    const target = Math.round(Math.min(Math.max(ms, 0), Math.max(0, lastMs - 1)))
+    const target = Math.round(Math.min(Math.max(ms, 0), lastStart(source.kind)))
+    // Запись уже у самого конца: вперёд некуда, а назад зритель не просил.
+    if (target < positionMs && positionMs < ms) return
     moveTo(target)
     setBroken(false)
     if (source.kind === 'file' && videoRef.current) {
@@ -123,8 +131,8 @@ export function usePlayer(project: Project, port: number): Player {
       return
     }
     if (element.ended) {
-      // Повреждённая копия кончается раньше записи: тогда продолжаем с того места, где она оборвалась.
-      seek(lastMs - positionMs < END_MS ? 0 : positionMs)
+      // Повреждённая копия кончается раньше записи: тогда продолжаем сразу за тем местом, где она оборвалась.
+      seek(lastMs - positionMs < END_MS ? 0 : positionMs + STEP_OVER_MS)
       if (source.kind === 'copy') return
     }
     // Отказ означает, что источник сменился раньше, чем начал играть: новый начнёт сам.
@@ -173,6 +181,13 @@ export function usePlayer(project: Project, port: number): Player {
     onCanPlay: () => setBusy(false),
     onPlaying: () => setBusy(false),
     onEnded: () => {
+      const at = latestMs.current
+      const hole = recording.damage.find(({ start_ms, end_ms }) => at >= start_ms - END_MS && at < end_ms)
+      if (source.kind === 'copy' && hole && hole.end_ms < lastMs - END_MS) {
+        // На испорченной части FFmpeg обрывает копию, хотя дальше запись цела. Новая начнётся после неё.
+        seek(at + STEP_OVER_MS)
+        return
+      }
       setWanted(false)
       setBusy(false)
       latestMs.current = 0

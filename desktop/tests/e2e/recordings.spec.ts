@@ -1,6 +1,6 @@
 import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, join, parse } from 'node:path'
-import { CODECS, damage, makeLongRecording, makeRecording, makeText } from '../support/recordings'
+import { CODECS, damage, damagePart, makeLongRecording, makeRecording, makeText } from '../support/recordings'
 import { expect, test, type MexeditApp, type Workspace } from './app'
 
 /** Папка с записями пользователя: MEXEDIT её не создавал и ничего в ней не меняет. */
@@ -24,15 +24,18 @@ async function add(app: MexeditApp, ...paths: string[]) {
 test('записи разных форматов добавляются, открываются и воспроизводятся', async ({ launch, workspace }) => {
   const folder = await recordingsFolder(workspace)
   const files = {
-    'Стрим 25 декабря.mp4': CODECS.h264,
-    'стрим & чат, 100% #2.mkv': CODECS.hevc,
-    "D'Artagnan.mov": CODECS.h264Pcm,
-    'старая запись.avi': CODECS.mpeg4,
-    'без звука.mkv': CODECS.silent,
+    'Стрим 25 декабря.mp4': { codecs: CODECS.h264, format: 'MP4' },
+    'стрим & чат, 100% #2.mkv': { codecs: CODECS.hevc, format: 'MKV' },
+    "D'Artagnan.mov": { codecs: CODECS.h264Pcm, format: 'MOV' },
+    'старая запись.avi': { codecs: CODECS.mpeg4, format: 'AVI' },
+    'частями из OBS.mp4': { codecs: CODECS.inParts, format: 'Фрагментированный MP4' },
+    'без звука.mkv': { codecs: CODECS.silent, format: 'MKV' },
   }
   const paths = Object.keys(files).map((name) => join(folder, name))
   const sizes = () => Promise.all(paths.map(async (path) => (await stat(path)).size))
-  await Promise.all(Object.values(files).map((codecs, index) => makeRecording(paths[index] ?? '', codecs)))
+  await Promise.all(
+    Object.values(files).map(({ codecs }, index) => makeRecording(paths[index] ?? '', codecs)),
+  )
   const before = await sizes()
 
   const app = await (await launch()).ready()
@@ -47,9 +50,11 @@ test('записи разных форматов добавляются, отк�
     covers.evaluateAll((images) => images.map((image) => (image as HTMLImageElement).naturalWidth))
   await expect.poll(async () => Math.min(...(await widths()))).toBeGreaterThan(0)
 
-  for (const name of Object.keys(files)) {
+  for (const [name, { format }] of Object.entries(files)) {
     await test.step(name, async () => {
       await app.openProject(parse(name).name)
+      const facts = app.main.getByRole('region', { name: 'Запись' })
+      await expect(facts.getByText(format, { exact: true })).toBeVisible()
       await app.showsFrame('красный')
       await app.seek(0.5)
       await expect(position(app)).toHaveText(/^0:1[45] \/ 0:30$/)
@@ -104,6 +109,25 @@ test('негодные файлы отклоняются с объяснение
   // Повреждение не мешает смотреть то, что после него.
   await app.seek(0.9)
   await app.showsFrame('синий')
+})
+
+test('просмотр записи из OBS не останавливается на испорченной части', async ({ launch, workspace }) => {
+  const broken = join(await recordingsFolder(workspace), 'сбой диска.mp4')
+  await makeRecording(broken, CODECS.inParts)
+  // В каждой части две секунды. Эта — последняя красная, после неё запись зелёная.
+  await damagePart(broken, 4)
+
+  const app = await (await launch()).ready()
+  await app.answerDialog(broken)
+  await app.main.getByRole('button', { name: /^Загрузить запись/ }).click()
+  await expect(queued(app, 'сбой диска')).toContainText('Найдено 1 повреждённое место')
+  await app.openProject('сбой диска')
+  await expect(app.main.getByRole('button', { name: '0:08 – 0:10' })).toBeVisible()
+  await app.seek(0.25)
+  await app.showsFrame('красный')
+  await app.page.keyboard.press('Space')
+  await app.showsFrame('зелёный')
+  await expect(position(app)).toHaveText(/^0:1[1-3]/)
 })
 
 test('после перезапуска всё на месте, перенесённые файлы находятся заново', async ({ launch, workspace }) => {

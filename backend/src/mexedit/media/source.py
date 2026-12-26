@@ -13,6 +13,7 @@ from pathlib import Path
 
 from mexedit.core.errors import AppError
 from mexedit.core.paths import absolute_path
+from mexedit.media import fmp4
 
 log = logging.getLogger("mexedit.video")
 
@@ -30,13 +31,27 @@ class SourceFile:
     fingerprint: str
 
 
-def input_options(path: Path) -> list[str]:
+def input_options(path: Path, parts: fmp4.Fragments | None = None) -> list[str]:
     """Входной файл для FFmpeg: только сам видеофайл и только на этом компьютере (раздел 19 ТЗ).
 
     Файл с именем video.mp4 может оказаться списком воспроизведения, который заставит FFmpeg
     прочитать другие файлы или обратиться в сеть. Поэтому перечислены контейнеры, где лежит само видео.
     """
-    return ["-protocol_whitelist", "file", "-format_whitelist", CONTAINERS, "-i", f"file:{path}"]
+    protocols, address = "file", f"file:{path}"
+    options = ["-format_whitelist", CONTAINERS]
+    if parts := parts or fmp4.read(path):
+        if parts.places:
+            # Без первой просьбы FFmpeg обходит все части, без второй за звуком заходит в предыдущую. По
+            # указателю звук идёт на 20 мс раньше картинки.
+            options += ["-use_mfra_for", "pts", "-seek_streams_individually", "0"]
+        if parts.cut_at is not None:
+            protocols, address = "file,subfile", piece(path, 0, parts.cut_at)
+    return ["-protocol_whitelist", protocols, *options, "-i", address]
+
+
+def piece(path: Path, start: int, end: int) -> str:
+    """Адрес куска файла для FFmpeg."""
+    return f"subfile,,start,{start},end,{end},,:file:{path}"
 
 
 def open_source(raw: str | Path) -> SourceFile:

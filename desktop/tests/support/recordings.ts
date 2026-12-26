@@ -18,6 +18,8 @@ const X264 = ['-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', 
 export const CODECS = {
   h264: [...X264, '-c:a', 'aac'],
   h264Pcm: [...X264, '-c:a', 'pcm_s16le'],
+  /** Так OBS пишет «Фрагментированный MP4». */
+  inParts: [...X264, '-c:a', 'aac', '-movflags', 'frag_keyframe+empty_moov+delay_moov'],
   /** Окно показывает его только с подходящей видеокартой. */
   hevc: ['-c:v', 'libx265', '-preset', 'ultrafast', '-x265-params', 'log-level=none', '-c:a', 'libopus'],
   /** Такие файлы окно не открывает вовсе. */
@@ -53,6 +55,15 @@ export async function damage(path: string) {
   const file = await open(path, 'r+')
   await file.write(Buffer.alloc(Math.floor(length / 20)), 0, null, Math.floor(length / 2))
   await file.close()
+}
+
+/** Портит оглавление одной из частей: картинка и звук в ней остались, но найти их уже нельзя. */
+export async function damagePart(path: string, number: number) {
+  const data = await readFile(path)
+  let name = -1
+  for (let count = 0; count <= number; count++) name = data.indexOf('moof', name + 1)
+  data.fill(0x55, name - 4, name + 300)
+  await writeFile(path, data)
 }
 
 /** Не видео, хотя называется как видео. */

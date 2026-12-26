@@ -7,7 +7,7 @@ import threading
 from pathlib import Path
 
 from sqlalchemy import delete, func, select
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session, joinedload
 
 from mexedit.core.errors import AppError
 from mexedit.db.base import utcnow
@@ -24,6 +24,9 @@ log = logging.getLogger("mexedit.projects")
 
 NAME_LENGTH = 200
 _SAME_DURATION_MS = 1_000
+_WHOLE = joinedload(Project.sources).joinedload(SourceVideo.jobs)
+"""Проект читается одним запросом. Между двумя проверка успела бы закончиться, и получилось бы «готово»
+без найденных повреждений."""
 
 
 class ProjectService:
@@ -86,9 +89,8 @@ class ProjectService:
 
     def all(self) -> list[ProjectView]:
         with self._db.session() as session:
-            loading = selectinload(Project.sources).selectinload(SourceVideo.jobs)
             projects = session.scalars(
-                select(Project).join(SourceVideo).options(loading).order_by(Project.id.desc())
+                select(Project).join(SourceVideo).options(_WHOLE).order_by(Project.id.desc())
             ).unique()
             counting = select(Clip.project_id, func.count()).group_by(Clip.project_id)
             clips = dict(session.execute(counting).all())
@@ -218,7 +220,7 @@ class ProjectService:
 
 
 def _load(session: Session, project_id: int) -> Project:
-    project = session.get(Project, project_id)
+    project = session.get(Project, project_id, options=[_WHOLE])
     if project is None or not project.sources:
         raise AppError("project_not_found", f"нет проекта {project_id}", status=404)
     return project

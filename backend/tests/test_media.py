@@ -3,19 +3,21 @@
 from __future__ import annotations
 
 import subprocess
+import time
 from fractions import Fraction
+from itertools import chain, product
 from pathlib import Path
 
 import pytest
 
 from mexedit.core.errors import AppError
-from mexedit.media import flv, matroska
+from mexedit.media import flv, fmp4, matroska
 from mexedit.media.preview import take_cover, window_can_play
 from mexedit.media.probe import _fps, _Stream, has_sound, probe
 from mexedit.media.scan import WARM_UP_MS, Damage, Scan, reaches, scan_args
 from mexedit.media.seek import open_at
 from mexedit.media.source import open_source
-from samples import AAC, H264, Samples
+from samples import AAC, H264, IN_PARTS, Samples
 
 # --- Сведения о записи --------------------------------------------------------------------------
 
@@ -26,6 +28,8 @@ from samples import AAC, H264, Samples
         ("обычная.mp4", (*H264, *AAC), "mp4", "h264", "aac", True),
         ("обычная.mkv", (*H264, *AAC), "mkv", "h264", "aac", True),
         ("обычная.mov", (*H264, "-c:a", "pcm_s16le"), "mov", "h264", "pcm_s16le", True),
+        ("частями.mp4", (*H264, *AAC, *IN_PARTS), "fmp4", "h264", "aac", False),
+        ("частями.mov", (*H264, *AAC, *IN_PARTS), "fmov", "h264", "aac", False),
         ("старая.avi", ("-c:v", "mpeg4", "-c:a", "libmp3lame"), "avi", "mpeg4", "mp3", False),
         ("трансляция.flv", (*H264, *AAC), "flv", "h264", "aac", False),
         ("трансляция.ts", (*H264, *AAC), "ts", "h264", "aac", False),
@@ -149,7 +153,7 @@ def test_playlist_cannot_make_ffmpeg_open_other_files(samples: Samples, tmp_path
 # --- Оборванные записи --------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("suffix", ["mkv", "flv", "avi"])
+@pytest.mark.parametrize("suffix", ["mkv", "flv", "avi", "mp4"])
 def test_interrupted_recording_gets_its_real_duration(samples: Samples, suffix: str):
     whole = samples.video(f"двадцать секунд.{suffix}", seconds=20)
     assert not probe(samples.tools, whole).interrupted
@@ -182,6 +186,130 @@ def test_garbage_does_not_break_the_search_for_the_end(tmp_path: Path, content: 
     path.write_bytes(content)
     assert matroska.interrupted_at(path) is None
     assert flv.measure(path) is None
+    assert fmp4.read(path) is None
+
+
+# --- MP4, записанный частями --------------------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def parts(samples: Samples) -> Path:
+    """Минута двухсекундными частями, с двумя дорожками звука и B-кадрами, как у OBS."""
+    return samples.video("частями.mp4", *H264, "-bf", "2", *AAC, *IN_PARTS, seconds=60, tracks=2)
+
+
+def test_file_in_parts_is_understood_without_reading_it_whole(samples: Samples, parts: Path):
+    found = fmp4.read(parts)
+    assert found is not None
+    assert (found.duration_ms, found.interrupted, found.cut_at) == (
+        pytest.approx(60_000, abs=100),
+        False,
+        None,
+    )
+    assert found.begins == [pytest.approx(2_000 * number, abs=1) for number in range(30)]
+    assert (found.broken(0, 60_000), found.after_hole(0)) == ([], None)
+    # Обычный MP4 сюда не относится, даже если его оглавление стоит в начале.
+    assert fmp4.read(samples.video("минута.mp4", seconds=60)) is None
+
+
+@pytest.mark.parametrize(
+    ("place", "seconds", "interrupted"),
+    [
+        ("начало части", 22, False),
+        ("заголовок части", 22, True),
+        # На оборванном оглавлении FFmpeg отказывается от всей записи.
+        ("середина оглавления", 22, True),
+        ("конец оглавления", 22, True),
+        ("заголовок данных", 22, True),
+        ("начало данных", 22, True),
+        ("середина данных", 23, True),
+        ("конец данных", 24, True),
+    ],
+)
+@pytest.mark.parametrize("tail", [b"", bytes(50_000)], ids=["обрыв", "нули"])
+def test_recording_in_parts_survives_a_cut_anywhere(
+    samples: Samples, parts: Path, tmp_path: Path, place: str, seconds: int, interrupted: bool, tail: bytes
+):
+    """Нули остаются в конце файла, когда отключилось питание: место занято, а данные не дошли до диска."""
+    found = fmp4.read(parts)
+    assert found is not None
+    start, following = found.places[11:13]
+    data = parts.read_bytes()
+    body = data.index(b"mdat", start) + 4
+    places = {
+        "начало части": start,
+        "заголовок части": start + 5,
+        "середина оглавления": (start + body) // 2,
+        "конец оглавления": body - 8,
+        "заголовок данных": body - 3,
+        "начало данных": body,
+        "середина данных": (body + following) // 2,
+        "конец данных": following - 1,
+    }
+    cut = tmp_path / "obs закрылся.mp4"
+    cut.write_bytes(data[: places[place]] + tail)
+    info = probe(samples.tools, cut)
+    assert (info.container, info.interrupted) == ("fmp4", interrupted or bool(tail))
+    # С нулями последняя часть выглядит целой, хотя данных в ней нет.
+    assert info.duration_ms == pytest.approx(seconds * 1000, abs=2_100 if tail else 900)
+    assert take_cover(samples.tools, cut, info)
+    result = scan(samples, cut)
+    assert 21_000 < result.position_ms < 24_500
+    assert result.damage == [], result.last_error
+
+
+def test_hole_is_found_even_if_the_sound_before_it_runs_late(samples: Samples):
+    """Последний звуковой кадр целой части часто кончается уже после начала следующей."""
+    found = fmp4.read(samples.minute_in_parts("сбой в середине.mp4", 10, 11, 20, 28, 29))
+    assert found is not None
+    for moment_ms in (0, 19_500, 20_000, 20_015, 22_000):
+        assert found.after_hole(moment_ms) == 24_000
+    assert found.after_hole(24_000) == 42_000
+    for moment_ms in (42_000, 55_900, 56_000, 58_000, 60_000):
+        assert found.after_hole(moment_ms) is None, "после них целых частей нет"
+
+
+def test_index_with_gaps_is_not_trusted(samples: Samples, parts: Path, tmp_path: Path):
+    """FFmpeg молча пропустил бы части, которых нет в указателе."""
+    found = fmp4.read(parts)
+    assert found is not None
+    places = found.places
+    data = parts.read_bytes()
+    body = data[: data.rindex(b"mfra") - 4]
+    path = tmp_path / "неполный указатель.mp4"
+    for listed in (places[::2], places[1:], places[:-1], places[:1]):
+        rows = b"".join(bytes(4) + place.to_bytes(4) + b"\1\1\1" for place in listed)
+        table = (24 + len(rows)).to_bytes(4) + b"tfra" + bytes(4) + (1).to_bytes(4) + bytes(4)
+        table += len(listed).to_bytes(4) + rows
+        size = 8 + len(table) + 16
+        index = size.to_bytes(4) + b"mfra" + table + (16).to_bytes(4) + b"mfro" + bytes(4) + size.to_bytes(4)
+        path.write_bytes(body + index)
+        again = fmp4.read(path)
+        assert again is not None
+        assert (again.places, again.duration_ms, again.interrupted) == ([], found.duration_ms, False)
+
+
+def test_no_number_in_the_tables_breaks_the_reading_of_parts(samples: Samples, tmp_path: Path):
+    """Испорченное оглавление обещает миллиарды кадров, блоки длиной в терабайт и записи на тысячи лет."""
+    whole = samples.video("четыре секунды частями.mp4", *H264, *AAC, *IN_PARTS)
+    data = whole.read_bytes()
+    found = fmp4.read(whole)
+    assert found is not None
+    path = tmp_path / "испорчен.mp4"
+    path.write_bytes(data)
+    tables = [range(start, data.index(b"mdat", start)) for start in found.places]
+    places = [*range(found.places[0]), *chain(*tables), *range(data.rindex(b"mfra") - 4, len(data) - 4)]
+    started = time.monotonic()
+    with path.open("r+b", buffering=0) as file:
+        for place, value in product(places, (b"\xff" * 4, bytes(4))):
+            file.seek(place)
+            file.write(value)
+            broken = fmp4.read(path)
+            assert broken is None or 0 < broken.duration_ms < 30 * 24 * 3600_000, place
+            assert broken is None or broken.places or broken.after_hole(0) is None, place
+            file.seek(place)
+            file.write(data[place : place + 4])
+    assert (time.monotonic() - started) / len(places) < 0.05, "разбор не должен зависеть от обещаний файла"
 
 
 # --- Повреждения --------------------------------------------------------------------------------
@@ -191,12 +319,13 @@ def scan(samples: Samples, path: Path, start_ms: int = 0) -> Scan:
     """Проверка целиком, с тем же итогом, что и в приложении."""
     info = probe(samples.tools, path)
     opening = open_at(path, info.container, max(0, start_ms - WARM_UP_MS), interrupted=info.interrupted)
-    result = Scan(info.duration_ms, start_ms, origin_ms=opening.start_ms)
+    parts = fmp4.read(path)
+    result = Scan(info.duration_ms, start_ms, parts=parts, origin_ms=opening.start_ms)
     command = [str(samples.tools.ffmpeg), *scan_args(opening, sound=has_sound(info.audio_codec))]
     done = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=True)
     list(result.read(done.stdout.decode("utf-8", "replace").splitlines()))
-    last_ms = None if info.interrupted else result.missing_from()
-    end_lost = last_ms is not None and not reaches(samples.tools, path, last_ms)
+    last_ms = result.missing_from()
+    end_lost = last_ms is not None and not reaches(samples.tools, path, last_ms, parts)
     duration_ms = result.finish(interrupted=info.interrupted, end_lost=end_lost)
     assert duration_ms == pytest.approx(info.duration_ms, abs=600 if info.interrupted else 0)
     return result
@@ -296,6 +425,25 @@ def test_close_failures_are_one_place_and_distant_are_not():
     result = Scan(120_000)
     list(result.read(output(10, ERROR, 20, 30, ERROR, 40, 100, ERROR, 110)))
     assert [(d.start_ms, d.end_ms) for d in result.damage] == [(10_000, 40_000), (100_000, 110_000)]
+
+
+@pytest.mark.parametrize(
+    ("steps", "place"),
+    [
+        ((10, 19.5, 22, 22.5, 50), (20_000, 22_000)),
+        # Ошибки рядом с испорченной частью расширяют место, но не сужают его.
+        ((10, 19.5, ERROR, 22, 22.5, 50), (19_500, 22_000)),
+        ((10, 20.5, ERROR, 21.6, 50), (20_000, 22_000)),
+        ((10, 19.5, 22, ERROR, 23.5, 50), (20_000, 23_500)),
+    ],
+)
+def test_broken_part_and_errors_around_it_are_one_place(samples: Samples, steps, place: tuple[int, int]):
+    parts = fmp4.read(samples.minute_in_parts("сбой в части.mp4", 10))
+    assert parts is not None
+    result = Scan(60_000, parts=parts)
+    list(result.read(output(*steps)))
+    result.finish(interrupted=False)
+    assert [(damage.start_ms, damage.end_ms) for damage in result.damage] == [place]
 
 
 def test_marks_and_errors_may_share_a_line():

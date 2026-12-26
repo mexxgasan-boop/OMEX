@@ -645,7 +645,7 @@ export interface components {
             /** Audio Tracks */
             audio_tracks: components["schemas"]["AudioTrack"][];
             /** Bit Rate */
-            bit_rate: number | null;
+            bit_rate: number;
             /** Container */
             container: string;
             /** Damage */

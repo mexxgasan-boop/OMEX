@@ -38,7 +38,7 @@ class Recording(OutputModel):
     fps: float
     video_codec: str
     audio_tracks: list[AudioTrack]
-    bit_rate: int | None
+    bit_rate: int
     interrupted: bool
     damage: list[Damage]
     playable: bool
@@ -48,7 +48,6 @@ class Recording(OutputModel):
     def of(cls, source: SourceVideo) -> Recording:
         path = Path(source.path)
         streams: list[dict[str, Any]] = source.probe.get("streams", [])
-        rate = source.probe.get("format", {}).get("bit_rate")
         return cls(
             path=source.path,
             file_name=path.name,
@@ -62,7 +61,7 @@ class Recording(OutputModel):
             fps=round(source.fps_num / source.fps_den, 3),
             video_codec=source.video_codec,
             audio_tracks=[_audio(stream) for stream in streams if stream.get("codec_type") == "audio"],
-            bit_rate=int(rate) if rate else None,
+            bit_rate=round(source.file_size * 8000 / max(source.duration_ms, 1)),
             interrupted=source.interrupted,
             damage=[Damage.model_validate(item) for item in source.damage],
             playable=window_can_play(

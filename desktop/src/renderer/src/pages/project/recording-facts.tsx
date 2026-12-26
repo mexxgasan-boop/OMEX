@@ -5,11 +5,15 @@ import { useFormat } from '../../i18n/format'
 import { codecName } from '../../recording/codecs'
 import { Panel } from '../../ui/panel'
 
+/** Записи, которые OBS пишет частями: Fragmented MP4 и Fragmented MOV. */
+const FRAGMENTED: Record<string, string> = { fmp4: 'MP4', fmov: 'MOV' }
+
 /** Всё, что известно о файле записи (раздел 3.3 ТЗ). */
 export function RecordingFacts({ recording }: { recording: Recording }) {
   const { t } = useTranslation()
   const format = useFormat()
-  const { width, height, fps, bit_rate, audio_tracks } = recording
+  const { container, width, height, fps, bit_rate, audio_tracks } = recording
+  const fragmented = FRAGMENTED[container]
   return (
     <Panel title={t('recording.title')}>
       <dl className="flex flex-col gap-2 border-t border-line px-5 py-3 text-xs">
@@ -22,13 +26,13 @@ export function RecordingFacts({ recording }: { recording: Recording }) {
         <Fact name={t('recording.frameRate')}>
           {fps > 0 ? format.number(fps, { maximumFractionDigits: 2 }) : t('common.notAvailable')}
         </Fact>
-        <Fact name={t('recording.format')}>{recording.container.toUpperCase()}</Fact>
+        <Fact name={t('recording.format')}>
+          {fragmented ? t('recording.fragmented', { format: fragmented }) : container.toUpperCase()}
+        </Fact>
         <Fact name={t('recording.videoCodec')}>{codecName(recording.video_codec)}</Fact>
-        {bit_rate !== null && (
-          <Fact name={t('recording.bitRate')}>
-            {t('recording.megabits', { value: format.number(bit_rate / 1e6, { maximumFractionDigits: 1 }) })}
-          </Fact>
-        )}
+        <Fact name={t('recording.bitRate')}>
+          {t('recording.megabits', { value: format.number(bit_rate / 1e6, { maximumFractionDigits: 1 }) })}
+        </Fact>
         <Fact name={t('recording.audio')}>
           {audio_tracks.length === 0
             ? t('recording.none')

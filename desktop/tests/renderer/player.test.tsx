@@ -142,10 +142,74 @@ describe('управление', () => {
     expect(shown()).toBe('0:27 / 2:00:00')
   })
 
+  it('у самого конца копия начинается чуть раньше: после последнего кадра она была бы пустой', async () => {
+    await open({ playable: false })
+    reach(7196)
+    vi.useFakeTimers()
+    press('ArrowRight')
+    wait(250)
+    expect(video().src).toBe(`${URL}/preview?v=v1&start=7198`)
+    expect(shown()).toBe('1:59:58 / 2:00:00')
+    // Дальше некуда, и стрелка вперёд не отбрасывает назад.
+    reach(1.5)
+    press('ArrowRight')
+    wait(250)
+    expect(shown()).toBe('1:59:59 / 2:00:00')
+    // Если остановиться на этой секунде и вернуться позже, запись тоже откроется.
+    cleanup()
+    vi.useRealTimers()
+    await open({ playable: false })
+    expect(video().src).toBe(`${URL}/preview?v=v1&start=7198`)
+    // Файл здесь перестал читаться: копия тоже начинается там, где есть что показать.
+    cleanup()
+    await open()
+    reach(7199.5)
+    fireEvent.error(video())
+    expect(video().src).toBe(`${URL}/preview?v=v1&start=7198`)
+  })
+
   it('повреждённое место открывается щелчком', async () => {
     const { user } = await open({ damage: [{ start_ms: 3_600_000, end_ms: 3_602_000 }] })
     await user.click(screen.getByRole('button', { name: '1:00:00 – 1:00:02' }))
     expect(video().currentTime).toBe(3600)
+    // Пробел после этого запускает запись, а не нажимает ту же кнопку ещё раз.
+    press('Space', document.activeElement ?? document.body)
+    expect(play).toHaveBeenCalledOnce()
+  })
+
+  it('копия, которая оборвалась на повреждённом месте, продолжается за ним', async () => {
+    const damage = [
+      { start_ms: 60_000, end_ms: 64_000 },
+      { start_ms: 7_196_000, end_ms: 7_200_000 },
+    ]
+    const { user } = await open({ playable: false, damage })
+    await user.click(screen.getByRole('button', { name: 'Воспроизвести' }))
+    vi.useFakeTimers()
+    reach(60)
+    fireEvent.ended(video())
+    wait(250)
+    expect(video().src).toBe(`${URL}/preview?v=v1&start=60.5`)
+    expect(video().autoplay).toBe(true)
+    // После второго места ничего нет: запись кончилась.
+    reach(7135.5)
+    fireEvent.ended(video())
+    wait(250)
+    expect(video().src).toBe(`${URL}/preview?v=v1&start=60.5`)
+    expect(video().autoplay).toBe(false)
+  })
+
+  it('если о повреждении ещё неизвестно, за обрыв ведёт «Воспроизвести»', async () => {
+    const { user } = await open({ playable: false })
+    await user.click(screen.getByRole('button', { name: 'Воспроизвести' }))
+    reach(60)
+    fireEvent.ended(video())
+    expect(video().autoplay).toBe(false)
+    Object.defineProperty(video(), 'ended', { value: true, configurable: true })
+    vi.useFakeTimers()
+    fireEvent.click(screen.getByRole('button', { name: 'Воспроизвести' }))
+    wait(250)
+    expect(video().src).toBe(`${URL}/preview?v=v1&start=60.5`)
+    expect(video().autoplay).toBe(true)
   })
 
   it('громкость и выключенный звук запоминаются', async () => {

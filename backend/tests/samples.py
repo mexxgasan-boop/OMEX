@@ -7,10 +7,13 @@ import re
 import subprocess
 from pathlib import Path
 
+from mexedit.media import fmp4
 from mexedit.system.ffmpeg import FfmpegTools
 
 H264 = ("-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-g", "20")
 AAC = ("-c:a", "aac")
+IN_PARTS = ("-movflags", "frag_keyframe+empty_moov+delay_moov")
+"""Так OBS пишет «Фрагментированный MP4»."""
 
 
 class Samples:
@@ -63,12 +66,28 @@ class Samples:
                 data[place : place + 4] = bytes(4)
         else:
             # В канал нельзя вернуться и дописать начало файла.
-            container = ("matroska", "-live", "1") if path.suffix == ".mkv" else ("flv",)
+            containers = {".mkv": ("matroska", "-live", "1"), ".flv": ("flv",), ".mp4": ("mp4", *IN_PARTS)}
+            container = containers[path.suffix]
             command = [str(self.tools.ffmpeg), "-v", "error", "-nostdin", "-i", str(source), "-c", "copy"]
             data = subprocess.run(
                 [*command, "-f", *container, "pipe:1"], capture_output=True, check=True
             ).stdout
         path.write_bytes(data[: len(data) * 3 // 4])
+        return path
+
+    def minute_in_parts(self, name: str, *broken: int) -> Path:
+        """Тридцать частей по две секунды. У перечисленных испорчено оглавление."""
+        path = self.folder / name
+        # Кадры со ссылками вперёд, как в настоящих записях: они показываются позже, чем декодируются.
+        codecs = (*H264, "-bf", "2", *AAC)
+        self.run("-i", self.video("минута.mp4", *codecs, seconds=60), "-c", "copy", *IN_PARTS, path)
+        found = fmp4.read(path)
+        assert found is not None
+        assert len(found.places) == 30
+        data, places = bytearray(path.read_bytes()), found.places
+        for number in broken:
+            data[places[number] : places[number] + 600] = b"\x55" * 600
+        path.write_bytes(data)
         return path
 
     def damaged(self, name: str, source: Path) -> Path:

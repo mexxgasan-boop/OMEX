@@ -193,6 +193,7 @@ export const ru = {
     resolution: 'Разрешение',
     frameRate: 'FPS',
     format: 'Формат',
+    fragmented: 'Фрагментированный {{format}}',
     videoCodec: 'Видеокодек',
     bitRate: 'Битрейт',
     megabits: '{{value}} Мбит/с',
