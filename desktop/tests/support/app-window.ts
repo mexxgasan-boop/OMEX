@@ -24,6 +24,8 @@ export class AppWindow {
 
   async ready(): Promise<this> {
     await expect(this.status).toHaveText(/работает|running/)
+    // Страница отвечает и в окне, которое ничего не рисует.
+    await this.page.evaluate(() => new Promise(requestAnimationFrame))
     return this
   }
 

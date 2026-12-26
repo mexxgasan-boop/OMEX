@@ -42,8 +42,9 @@ interface Fixtures {
   launch: () => Promise<MexeditApp>
 }
 
-// Chromium отказывается работать в песочнице от имени root: так бывает только в контейнере.
-export const LAUNCH_ARGS = process.getuid?.() === 0 ? ['.', '--no-sandbox'] : ['.']
+// От имени root приложение запускают только в контейнере. Песочница Chromium там не работает, а видеокарты нет:
+// её поиск кончается сбоем видеопроцесса, после которого запущенное из Playwright окно иногда остаётся пустым.
+export const LAUNCH_ARGS = process.getuid?.() === 0 ? ['.', '--no-sandbox', '--disable-gpu'] : ['.']
 
 export const environment = ({ data, videos }: Workspace) => ({
   ...(process.env as Record<string, string>),

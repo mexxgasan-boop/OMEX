@@ -45,6 +45,7 @@ export function createMainWindow({ url, stateFile, devTools, log }: Options): Br
   window.once('ready-to-show', () => {
     if (maximized) window.maximize()
     window.show()
+    log.info('Окно показано')
   })
   window.on('close', () => {
     try {

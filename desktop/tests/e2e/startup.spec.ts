@@ -47,17 +47,23 @@ test('повреждённая база: понятное объяснение �
 
 test('второй экземпляр не запускается, а показывает первый', async ({ launch, workspace }) => {
   const app = await (await launch()).ready()
-  const minimized = () =>
-    app.electron.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.isMinimized())
-  await app.electron.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.minimize())
-
-  const second = spawn(electronPath as unknown as string, LAUNCH_ARGS, {
-    env: environment(workspace),
-    stdio: 'ignore',
-  })
-  const [code] = (await once(second, 'exit')) as [number]
-  expect(code).toBe(0)
-  await expect.poll(minimized).toBe(false)
+  const onScreen = () =>
+    app.electron.evaluate(({ BrowserWindow }) => {
+      const window = BrowserWindow.getAllWindows()[0]
+      return window?.isVisible() && !window.isMinimized()
+    })
+  for (const action of ['minimize', 'hide'] as const) {
+    await app.electron.evaluate(({ BrowserWindow }, name) => {
+      BrowserWindow.getAllWindows()[0]?.[name]()
+    }, action)
+    const second = spawn(electronPath as unknown as string, LAUNCH_ARGS, {
+      env: environment(workspace),
+      stdio: 'ignore',
+    })
+    const [code] = (await once(second, 'exit')) as [number]
+    expect(code).toBe(0)
+    await expect.poll(onScreen, action).toBe(true)
+  }
   await expect(app.status).toContainText('работает')
 })
 

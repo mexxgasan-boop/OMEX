@@ -101,7 +101,8 @@ async function run(directories: Directories, log: Logger): Promise<void> {
 
   app.on('second-instance', () => {
     if (window?.isMinimized()) window.restore()
-    window?.focus()
+    // Не focus: окно могло и не появиться, если сбоит видеодрайвер.
+    window?.show()
   })
   app.on('child-process-gone', (_event, { type, reason, exitCode }) => {
     if (reason !== 'clean-exit') log.error(`Завершился процесс ${type}: ${reason}, код ${exitCode}`)
