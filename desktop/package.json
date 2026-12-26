@@ -1,7 +1,7 @@
 {
   "name": "mexedit",
   "productName": "MEXEDIT",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Локальный AI-видеоредактор для стримеров",
   "author": "MEXEDIT",
   "private": true,

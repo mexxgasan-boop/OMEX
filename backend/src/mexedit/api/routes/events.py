@@ -16,8 +16,9 @@ METRICS_EVERY_S = 2.0
 @router.websocket("/api/events")
 async def events(socket: WebSocket) -> None:
     context: AppContext = socket.app.state.context
-    await socket.accept()
     with context.events.subscribe() as queue:
+        # Окно считает, что после подключения не пропустит ничего, поэтому подписка — раньше ответа.
+        await socket.accept()
 
         async def forward() -> None:
             while True:

@@ -12,21 +12,34 @@ interface ProjectsStore {
   error: ApiError | null
   /** Последнее, что стало известно о каждой задаче, и когда именно. */
   jobs: ReadonlyMap<number, { job: Job; at: number }>
+  /** Когда backend в последний раз сообщал, что сведения о проекте уточнились. */
+  changed: ReadonlyMap<number, number>
 }
 
 /** Проекты вместе с ходом их задач. Обновляются событиями backend, поэтому список один на все страницы. */
-export const useProjects = create<ProjectsStore>(() => ({ items: null, error: null, jobs: new Map() }))
+export const useProjects = create<ProjectsStore>(() => ({
+  items: null,
+  error: null,
+  jobs: new Map(),
+  changed: new Map(),
+}))
 
 export const useProject = (id: number) => useProjects(({ items }) => items?.find((item) => item.id === id))
 
 let loading: Promise<void> | null = null
-/** Сколько раз список менялся не загрузкой: добавили, переименовали или удалили проект. */
+/** Сколько раз список устаревал: проект добавили, изменили, удалили или часть событий могла пропасть. */
 let changes = 0
 
 /** Загружает список. Заодно backend проверяет, на месте ли файлы записей. */
 export function loadProjects(): Promise<void> {
   loading ??= readList().finally(() => (loading = null))
   return loading
+}
+
+/** Загружает список заново, даже если он уже загружается: тот ответ может быть устаревшим. */
+export function reloadProjects(): Promise<void> {
+  changes++
+  return loadProjects()
 }
 
 async function readList(): Promise<void> {
@@ -53,8 +66,13 @@ export async function addProject(path: string): Promise<{ project: Project; crea
   return answer
 }
 
-/** Перечитывает проект: backend сообщил, что сведения о записи уточнились. */
-export async function refreshProject(id: number): Promise<void> {
+/** Backend сообщил, что сведения о записи уточнились: проект нужно перечитать. */
+export function projectChanged(id: number): Promise<void> {
+  useProjects.setState(({ changed }) => ({ changed: new Map(changed).set(id, performance.now()) }))
+  return refreshProject(id)
+}
+
+async function refreshProject(id: number): Promise<void> {
   const askedAt = performance.now()
   try {
     put(await api((client) => client.GET('/api/projects/{project_id}', at(id))), askedAt)
@@ -124,7 +142,12 @@ export function receiveJob(received: Job, askedAt = performance.now()): void {
 
 function put(project: Project, askedAt: number): void {
   changes++
-  const { items } = useProjects.getState()
+  const { items, changed } = useProjects.getState()
+  if ((changed.get(project.id) ?? 0) > askedAt) {
+    // Сведения уточнились, пока шёл этот ответ. Успели ли они в него попасть, неизвестно.
+    void refreshProject(project.id)
+    return
+  }
   const others = (items ?? []).filter(({ id }) => id !== project.id)
   useProjects.setState({ items: arrange([project, ...others], askedAt) })
 }

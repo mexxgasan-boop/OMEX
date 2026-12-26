@@ -186,7 +186,7 @@ export function resetStores(): void {
   setApiPort(null)
   useBackend.setState({ state: { phase: 'starting' }, online: false, metrics: null })
   useSettings.setState({ view: null, saves: 0 })
-  useProjects.setState({ items: null, error: null, jobs: new Map() })
+  useProjects.setState({ items: null, error: null, jobs: new Map(), changed: new Map() })
   useImports.setState({ items: [] })
   useToasts.setState({ items: [] })
   localStorage.clear()

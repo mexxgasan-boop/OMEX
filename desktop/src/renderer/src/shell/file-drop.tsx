@@ -35,10 +35,13 @@ export function FileDrop() {
       addRecordings(paths)
       void navigate('/upload')
     }
+    // Над новым элементом первым приходит dragenter, а dragover — только со следующим движением мыши.
+    window.addEventListener('dragenter', onOver)
     window.addEventListener('dragover', onOver)
     window.addEventListener('dragleave', onLeave)
     window.addEventListener('drop', onDrop)
     return () => {
+      window.removeEventListener('dragenter', onOver)
       window.removeEventListener('dragover', onOver)
       window.removeEventListener('dragleave', onLeave)
       window.removeEventListener('drop', onDrop)
@@ -46,8 +49,10 @@ export function FileDrop() {
   }, [navigate])
 
   if (!over) return null
+  // Файлы принимает сама подсказка, а не страница под ней: та может смениться в любой момент,
+  // и событие ушло бы элементу, которого на ней уже нет.
   return (
-    <div className="pointer-events-none fixed inset-0 z-50 animate-fade bg-canvas/90 p-6">
+    <div className="fixed inset-0 z-50 animate-fade bg-canvas/90 p-6">
       <div className="flex h-full flex-col items-center justify-center gap-4 rounded-2xl border-2 border-dashed border-accent-hover">
         <Upload className="size-10 text-accent-ink" aria-hidden />
         <p className="text-lg font-semibold">{t('upload.dropHere')}</p>

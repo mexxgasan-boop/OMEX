@@ -30,7 +30,11 @@ it('файлы принимает любая страница: подсказы�
   fireEvent.dragLeave(document.body, { relatedTarget: null })
   expect(screen.queryByText(HINT)).toBeNull()
 
-  fireEvent.dragOver(document.body, files())
+  // Если под курсором сменилась страница, о файлах над окном сначала говорит только dragenter.
+  const entered = files()
+  expect(fireEvent.dragEnter(document.body, entered)).toBe(false)
+  expect(entered.dataTransfer.dropEffect).toBe('copy')
+  expect(screen.getByText(HINT)).toBeTruthy()
   expect(fireEvent.drop(document.body, files('Стрим 1.mkv', 'Стрим 2.mkv'))).toBe(false)
   expect(screen.queryByText(HINT)).toBeNull()
   const queue = within(await screen.findByRole('region', { name: 'Очередь' }))

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Project } from '../../src/renderer/src/api/types'
 import { readPosition, savePosition } from '../../src/renderer/src/state/positions'
 import {
@@ -6,8 +6,8 @@ import {
   cancelJob,
   deleteProject,
   loadProjects,
+  projectChanged,
   receiveJob,
-  refreshProject,
   useProjects,
 } from '../../src/renderer/src/state/projects'
 import { useToasts } from '../../src/renderer/src/state/toasts'
@@ -78,6 +78,27 @@ describe('список проектов', () => {
   })
 })
 
+describe('событие об уточнённых сведениях', () => {
+  it('короткая запись проверена раньше, чем пришёл ответ о её добавлении: итог проверки не теряется', async () => {
+    let added: (answer: unknown) => void = () => undefined
+    fakeApi({
+      'POST /api/projects': () => new Promise((resolve) => (added = resolve)),
+      'GET /api/projects/1': () => project(1, { recording: { damage: [{ start_ms: 0, end_ms: 1000 }] } }),
+    })
+    await connect()
+    const adding = addProject('D:\\Записи\\Стрим 1.mkv')
+    await projectChanged(1)
+    receiveJob(job({ status: 'completed', progress: 1 }))
+    added({ project: project(1, { check: running(0) }), created: true })
+    await adding
+    await vi.waitFor(() =>
+      expect(useProjects.getState().items).toMatchObject([
+        { check: { status: 'completed' }, recording: { damage: [{ end_ms: 1000 }] } },
+      ]),
+    )
+  })
+})
+
 describe('ход задачи', () => {
   it('событие новее ответа, который его обогнало', async () => {
     const { loading, answer } = await slowList()
@@ -135,7 +156,7 @@ describe('удалённый проект', () => {
     })
     await connect()
     items = [project(2)]
-    await refreshProject(1)
+    await projectChanged(1)
     expect(names()).toEqual(['Стрим 2'])
   })
 })

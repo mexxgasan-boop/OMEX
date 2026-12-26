@@ -144,6 +144,21 @@ describe('связь окна с backend', () => {
     expect(api.sent('GET /api/projects')).toHaveLength(1)
   })
 
+  it('пропущенное до подключения к потоку событий узнаёт из списка', async () => {
+    const waiting: ((items: unknown) => void)[] = []
+    fakeApi({ 'GET /api/projects': () => new Promise((resolve) => waiting.push(resolve)) })
+    const { bridge, announce } = fakeBridge()
+    unfollow = followBackend(bridge)
+    announce(ready(5000))
+    await vi.waitFor(() => expect(waiting).toHaveLength(1))
+    // Проверка закончилась, когда список уже прочитан, а поток ещё не открыт: события об этом не будет.
+    FakeSocket.opened[0]?.onopen?.()
+    waiting[0]?.([project(1, { check: job({ status: 'running', progress: 0.5 }) })])
+    await vi.waitFor(() => expect(waiting).toHaveLength(2))
+    waiting[1]?.([project(1)])
+    await vi.waitFor(() => expect(useProjects.getState().items?.[0]?.check?.status).toBe('completed'))
+  })
+
   it('при возвращении в окно заново смотрит, на месте ли файлы записей', async () => {
     let missing = false
     fakeApi({ 'GET /api/projects': () => [project(1, { recording: { missing } })] })

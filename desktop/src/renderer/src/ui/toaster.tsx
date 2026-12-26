@@ -23,7 +23,10 @@ export function Toaster() {
           </Toast.Close>
         </Toast.Root>
       ))}
-      <Toast.Viewport className="fixed right-4 bottom-4 z-50 flex flex-col gap-2 outline-none" />
+      <Toast.Viewport
+        label={t('common.notifications')}
+        className="fixed right-4 bottom-4 z-50 flex flex-col gap-2 outline-none"
+      />
     </Toast.Provider>
   )
 }

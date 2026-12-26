@@ -1,6 +1,6 @@
 [project]
 name = "mexedit"
-version = "0.1.0"
+version = "0.2.0"
 description = "Локальный backend MEXEDIT: API, база данных, настройки, диагностика системы"
 readme = "README.md"
 # Ровно одна минорная версия: приложение поставляется со своим Python, см. packaging/runtime.lock.json.

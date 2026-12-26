@@ -17,6 +17,11 @@ export class AppWindow {
     return this.page.getByRole('main')
   }
 
+  /** Уведомление. Искать по всей странице нельзя: там есть и копия текста для программ чтения с экрана. */
+  toast(text: string | RegExp) {
+    return this.page.getByRole('region', { name: /^(Уведомления|Notifications)/ }).getByText(text)
+  }
+
   async ready(): Promise<this> {
     await expect(this.status).toHaveText(/работает|running/)
     return this
@@ -46,6 +51,8 @@ export class AppWindow {
     await send('dragEnter')
     await send('dragOver')
     return async () => {
+      // Пока мышь не отпустили, система сообщает о ней снова и снова.
+      await send('dragOver')
       await send('drop')
       await session.detach()
     }

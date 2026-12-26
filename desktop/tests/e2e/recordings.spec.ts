@@ -135,10 +135,10 @@ test('после перезапуска всё на месте, перенесё
   const row = app.main.getByRole('listitem').filter({ hasText: 'Стрим 25 декабря' })
   await app.answerDialog(moved(copied))
   await row.getByRole('button', { name: 'Указать новое место' }).click()
-  await expect(app.page.getByText(/^Это другая запись/)).toBeVisible()
+  await expect(app.toast(/^Это другая запись/)).toBeVisible()
   await app.answerDialog(moved(direct))
   await row.getByRole('button', { name: 'Указать новое место' }).click()
-  await expect(app.page.getByText('Рядом нашлась ещё 1 пропавшая запись')).toBeVisible()
+  await expect(app.toast('Рядом нашлась ещё 1 пропавшая запись')).toBeVisible()
   await expect(relocate).toHaveCount(0)
 
   // Просмотр продолжается с того же места.

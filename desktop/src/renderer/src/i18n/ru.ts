@@ -6,6 +6,7 @@ export const ru = {
     cancel: 'Отмена',
     save: 'Сохранить',
     notification: 'Уведомление',
+    notifications: 'Уведомления ({hotkey})',
     auto: 'Автоматически',
     manual: 'Вручную',
     notAvailable: 'нет данных',

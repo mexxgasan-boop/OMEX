@@ -3,7 +3,7 @@ import type { BackendState, MexeditBridge } from '../../../shared/bridge'
 import { setApiPort } from '../api/client'
 import { openEventStream } from '../api/event-stream'
 import type { BackendEvent, SystemMetrics } from '../api/types'
-import { loadProjects, receiveJob, refreshProject } from './projects'
+import { loadProjects, projectChanged, receiveJob, reloadProjects } from './projects'
 import { useSettings } from './settings'
 
 interface BackendStore {
@@ -36,7 +36,11 @@ export function followBackend(bridge: MexeditBridge): () => void {
     useBackend.setState({ state, online: false, metrics: null })
     if (port === null) return
     closeStream = openEventStream(port, {
-      onOnline: (online) => useBackend.setState(online ? { online } : { online, metrics: null }),
+      onOnline: (online) => {
+        useBackend.setState(online ? { online } : { online, metrics: null })
+        // Событий, которые были до подключения, окно не получит.
+        if (online) void reloadProjects()
+      },
       onEvent: receive,
     })
     void loadProjects()
@@ -76,7 +80,7 @@ function receive(event: BackendEvent): void {
       receiveJob(event.data)
       break
     case 'project.changed':
-      void refreshProject(event.data.id)
+      void projectChanged(event.data.id)
   }
 }
 

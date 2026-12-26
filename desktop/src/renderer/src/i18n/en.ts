@@ -8,6 +8,7 @@ export const en: Translation = {
     cancel: 'Cancel',
     save: 'Save',
     notification: 'Notification',
+    notifications: 'Notifications ({hotkey})',
     auto: 'Automatic',
     manual: 'Manual',
     notAvailable: 'no data',
