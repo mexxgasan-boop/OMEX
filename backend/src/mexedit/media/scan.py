@@ -20,44 +20,27 @@ from mexedit.system.process import run_tool
 
 log = logging.getLogger("mexedit.video")
 
-_POSITION = re.compile(r"^out_time_us=(\d+)$")
+_MARK = re.compile(r"\bchecked=(\d\S*)")
 _ERROR = re.compile(r"\[(?:error|fatal)\]|\[warning\].*corrupt", re.IGNORECASE)
 _NOT_ABOUT_FILE = ("[null @", "[out#")
 """Замечания о выводе, которого у проверки нет: к содержимому файла они не относятся."""
 
-_AHEAD_S = 10 * 24 * 3600
-"""Ход FFmpeg отмеряет по самому отстающему потоку, а между ключевыми кадрами бывают минуты. Поэтому
-декодированные потоки сдвинуты на десять суток вперёд: отстающей всегда остаётся копия пакетов."""
-
 _NEAR_MS = 15_000
-"""Сбои ближе друг к другу считаются одним местом: точнее время ошибки FFmpeg не сообщает."""
+"""Сбои ближе друг к другу считаются одним местом."""
+_SETTLE_MS = 1_000
+"""Ошибка чтения опережает декодирование на доли секунды, поэтому следующий же кадр ещё не конец сбоя."""
 _WARM_UP_MS = 2_000
 """Проверка с середины начинается не с начала звукового кадра, и первые ошибки — её собственные."""
 _LOST_END_MS = 5_000
 """Дорожки одного файла часто расходятся на секунду-другую. Большая нехватка требует объяснения."""
+_LATE_MS = 60_000
+"""Длительность в файле бывает неточной, но время намного больше неё означает, что испорчено само время."""
 _END_TIMEOUT_S = 60
 
 
 class Damage(OutputModel):
     start_ms: int
     end_ms: int
-
-
-def scan_args(path: Path, start_ms: int, *, sound: bool) -> list[str]:
-    ahead, nowhere = f"PTS+{_AHEAD_S}/TB", ("-f", "null", "-")
-    return [
-        *("-hide_banner", "-v", "level+warning", "-nostats", "-progress", "pipe:1", "-stats_period", "0.01"),
-        # Сколько бы ошибок ни нашлось, нужно дойти до конца.
-        *("-max_error_rate", "1"),
-        # Один поток для ключевых кадров не медленнее нескольких и точнее указывает место ошибки.
-        *("-threads", "1", "-skip_frame", "nokey", "-ss", f"{start_ms / 1000:.3f}"),
-        *input_options(path),
-        # Выводы раздельные: в общем картинка копилась бы в памяти, пока не начнётся звук.
-        *("-map", "0:V:0", "-vf", f"setpts={ahead}", *nowhere),
-        *(("-map", "0:a:0", "-af", f"asetpts={ahead}", *nowhere) if sound else ()),
-        # Пакеты без декодирования показывают, до какого места дошла проверка и где кончается картинка.
-        *("-map", "0:V:0", "-c", "copy", *nowhere),
-    ]
 
 
 def reaches(tools: FfmpegTools, path: Path, moment_ms: int) -> bool:
@@ -76,56 +59,89 @@ def reaches(tools: FfmpegTools, path: Path, moment_ms: int) -> bool:
 
 @dataclass(slots=True)
 class Scan:
-    """Разбирает вывод FFmpeg. Ошибки времени не содержат, поэтому берётся время ближайшей отметки хода."""
+    """Проверка одной записи: команда для FFmpeg и разбор её вывода.
 
+    В ошибках FFmpeg времени нет. Поэтому он печатает и время каждого проверенного кадра, а место сбоя
+    видно по соседним отметкам.
+    """
+
+    duration_ms: int
     start_ms: int = 0
+    """Место, с которого продолжается прерванная проверка."""
     damage: list[Damage] = field(default_factory=list)
     position_ms: int = field(init=False)
     last_error: str = field(default="", init=False)
-    _failed: bool = field(default=False, init=False)
+    _failed_ms: int | None = field(default=None, init=False)
 
     def __post_init__(self) -> None:
         self.position_ms = self.start_ms
 
-    def read(self, lines: Iterable[str]) -> Iterator[int]:
-        """Возвращает время каждой новой отметки хода."""
-        for line in lines:
-            if match := _POSITION.match(line.strip()):
-                passed_ms = int(match.group(1)) // 1000
-                if passed_ms >= _AHEAD_S * 1000:
-                    continue  # Копия пакетов уже кончилась, а декодирование ещё идёт.
-                position = max(self.position_ms, self.start_ms + passed_ms)
-                if self._failed and position > self.position_ms:
-                    self._report(position)
-                self.position_ms = position
-                yield position
-            elif _ERROR.search(line) and not any(mark in line for mark in _NOT_ABOUT_FILE):
-                self.last_error = line.strip()
-                warming_up = self.start_ms and self.position_ms < self.start_ms + _WARM_UP_MS
-                self._failed = self._failed or not warming_up
+    def args(self, path: Path, *, sound: bool) -> list[str]:
+        return [
+            *("-hide_banner", "-v", "level+warning", "-nostats"),
+            # Сколько бы ошибок ни нашлось, нужно дойти до конца.
+            *("-max_error_rate", "1"),
+            # Один поток для ключевых кадров не медленнее нескольких и точнее указывает место ошибки.
+            *("-threads", "1", "-skip_frame", "nokey", "-ss", f"{self._origin_ms / 1000:.3f}"),
+            *input_options(path),
+            # Выводы раздельные: в общем картинка копилась бы в памяти, пока не начнётся звук.
+            *("-map", "0:V:0", *_marks("pipe:1")),
+            # Отметки каждые полсекунды: звуковых кадров в записи миллионы.
+            *(("-map", "0:a:0", "-af", "asetnsamples=24000", *_marks("pipe:2")) if sound else ()),
+        ]
 
-    def missing_from(self, duration_ms: int) -> int | None:
-        """Время, к которому картинки уже нет, хотя запись должна продолжаться. Иначе None."""
-        last_ms = duration_ms - _LOST_END_MS
+    def read(self, lines: Iterable[str]) -> Iterator[int]:
+        """Разбирает вывод FFmpeg. Возвращает каждое новое место, до которого дошла проверка."""
+        warm = self.start_ms == 0
+        for line in lines:
+            if _ERROR.search(line) and not any(mark in line for mark in _NOT_ABOUT_FILE):
+                self.last_error = line.strip()
+                if warm and self._failed_ms is None:
+                    self._failed_ms = self.position_ms
+            if not (match := _MARK.search(line)):
+                continue
+            moment_ms = self._origin_ms + round(_seconds(match[1]) * 1000)
+            warm = warm or moment_ms >= self.start_ms
+            if self.position_ms < moment_ms <= self.duration_ms + _LATE_MS:
+                self.position_ms = moment_ms
+                if self._failed_ms is not None and moment_ms >= self._failed_ms + _SETTLE_MS:
+                    self._report(moment_ms)
+                yield moment_ms
+        if not warm and self.last_error and self._failed_ms is None:
+            self._failed_ms = self.start_ms
+
+    def missing_from(self) -> int | None:
+        """Время, к которому данные уже не читаются, хотя запись должна продолжаться. Иначе None."""
+        last_ms = self.duration_ms - _LOST_END_MS
         return last_ms if self.position_ms < last_ms else None
 
-    def finish(self, duration_ms: int, *, interrupted: bool, end_lost: bool = False) -> int:
+    def finish(self, *, interrupted: bool, end_lost: bool = False) -> int:
         """Подводит итог и возвращает настоящую длительность записи."""
         if interrupted:
             # Последний кадр оборван на полуслове. Это не повреждение: запись просто не дописана.
-            if self.damage and self.damage[-1].end_ms == self.position_ms:
+            if self.damage and self.position_ms - self.damage[-1].end_ms < _NEAR_MS:
                 self.damage.pop()
-            return self.position_ms or duration_ms
-        if self._failed or end_lost:
-            self._report(duration_ms)
-        return duration_ms
+            return max(self.position_ms, self.duration_ms)
+        if end_lost and self._failed_ms is None:
+            self._failed_ms = self.position_ms
+        if self._failed_ms is not None:
+            self._report(self.duration_ms)
+        return self.duration_ms
+
+    @property
+    def _origin_ms(self) -> int:
+        return max(0, self.start_ms - _WARM_UP_MS)
 
     def _report(self, end_ms: int) -> None:
-        start_ms = self.position_ms
+        start_ms, self._failed_ms = self._failed_ms or 0, None
         if self.damage and start_ms - self.damage[-1].end_ms <= _NEAR_MS:
             start_ms = self.damage.pop().start_ms
         self.damage.append(Damage(start_ms=start_ms, end_ms=end_ms))
-        self._failed = False
+
+
+def _marks(target: str) -> list[str]:
+    """Вывод, который ничего не сохраняет, а только печатает время каждого кадра."""
+    return ["-stats_enc_pre", target, "-stats_enc_pre_fmt", "checked={t}", "-f", "null", "-"]
 
 
 def _seconds(text: str) -> float:

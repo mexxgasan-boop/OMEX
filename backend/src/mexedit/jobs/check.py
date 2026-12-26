@@ -15,7 +15,7 @@ from mexedit.db.database import Database
 from mexedit.db.models import SourceVideo
 from mexedit.jobs.task import Task
 from mexedit.media.probe import has_sound
-from mexedit.media.scan import Damage, Scan, reaches, scan_args
+from mexedit.media.scan import Damage, Scan, reaches
 from mexedit.system.ffmpeg import FfmpegTools
 
 log = logging.getLogger("mexedit.jobs")
@@ -44,9 +44,9 @@ class RecordingCheck:
 
         start_ms = int(task.checkpoint.get("position_ms", 0))
         found = [Damage.model_validate(item) for item in task.checkpoint.get("damage", [])]
-        scan, args = Scan(start_ms, found), scan_args(path, start_ms, sound=sound)
+        scan = Scan(duration_ms, start_ms, found)
         with (
-            task.tool(self._tools.ffmpeg, args, stderr=subprocess.STDOUT) as process,
+            task.tool(self._tools.ffmpeg, scan.args(path, sound=sound), stderr=subprocess.STDOUT) as process,
             io.TextIOWrapper(cast("BinaryIO", process.stdout), "utf-8", "replace") as output,
         ):
             for position_ms in scan.read(output):
@@ -56,14 +56,14 @@ class RecordingCheck:
                 )
             code = process.wait()
         # Картинка бывает короче звука. Конец потерян, только если там не читается вообще ничего.
-        last_ms = None if interrupted or code else scan.missing_from(duration_ms)
+        last_ms = None if interrupted or code else scan.missing_from()
         end_lost = last_ms is not None and not reaches(self._tools, path, last_ms)
         # Диск отключили во время проверки: недочитанный конец записи — не повреждение.
         _require(path)
         if code != 0:
             raise AppError("check_failed", f"FFmpeg завершился с кодом {code}: {scan.last_error}")
 
-        actual_ms = scan.finish(duration_ms, interrupted=interrupted, end_lost=end_lost)
+        actual_ms = scan.finish(interrupted=interrupted, end_lost=end_lost)
         with self._db.session() as session:
             source = session.get_one(SourceVideo, task.source_id)
             source.duration_ms = actual_ms

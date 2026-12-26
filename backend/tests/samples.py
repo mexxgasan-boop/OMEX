@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import subprocess
 from pathlib import Path
 
@@ -25,7 +26,7 @@ class Samples:
         self, name: str, *codecs: str, seconds: float = 4, tracks: int = 1, size: str = "320x180"
     ) -> Path:
         """Запись с тестовой картинкой, 10 кадров в секунду. Сделанная однажды используется повторно."""
-        path = self.folder / name
+        path = self._place(name, codecs, seconds, tracks, size)
         if not path.exists():
             inputs = ["-f", "lavfi", "-i", f"testsrc2=size={size}:rate=10:duration={seconds}"]
             maps = ["-map", "0"]
@@ -36,9 +37,15 @@ class Samples:
             self.run(*inputs, *maps, *(codecs or (*H264, *AAC)), path)
         return path
 
+    def _place(self, name: str, *settings: object) -> Path:
+        """Своя папка для каждого набора настроек: записи с одним именем в разных тестах бывают разными."""
+        folder = self.folder / hashlib.sha256(repr(settings).encode()).hexdigest()[:8]
+        folder.mkdir(exist_ok=True)
+        return folder / name
+
     def long(self, name: str, hours: int = 3) -> Path:
         """Многочасовая запись. Одна и та же минута повторяется без перекодирования, поэтому это быстро."""
-        path = self.folder / name
+        path = self._place(name, hours)
         if not path.exists():
             minute = self.video("minute.mp4", *H264, *AAC, "-ar", "8000", seconds=60, size="160x90")
             self.run("-stream_loop", str(hours * 60 - 1), "-i", minute, "-c", "copy", path)

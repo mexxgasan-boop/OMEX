@@ -12,7 +12,7 @@ from mexedit.core.errors import AppError
 from mexedit.media.matroska import interrupted_at
 from mexedit.media.preview import take_cover, window_can_play
 from mexedit.media.probe import _fps, _Stream, has_sound, probe
-from mexedit.media.scan import Damage, Scan, reaches, scan_args
+from mexedit.media.scan import Damage, Scan, reaches
 from mexedit.media.source import open_source
 from samples import AAC, H264, Samples
 
@@ -180,13 +180,13 @@ def test_garbage_does_not_break_the_search_for_the_end(tmp_path: Path, content: 
 def scan(samples: Samples, path: Path, start_ms: int = 0) -> Scan:
     """Проверка целиком, с тем же итогом, что и в приложении."""
     info = probe(samples.tools, path)
-    result = Scan(start_ms)
-    command = [str(samples.tools.ffmpeg), *scan_args(path, start_ms, sound=has_sound(info.audio_codec))]
+    result = Scan(info.duration_ms, start_ms)
+    command = [str(samples.tools.ffmpeg), *result.args(path, sound=has_sound(info.audio_codec))]
     done = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=True)
     list(result.read(done.stdout.decode("utf-8", "replace").splitlines()))
-    last_ms = result.missing_from(info.duration_ms)
+    last_ms = result.missing_from()
     end_lost = last_ms is not None and not reaches(samples.tools, path, last_ms)
-    assert result.finish(info.duration_ms, interrupted=False, end_lost=end_lost) == info.duration_ms
+    assert result.finish(interrupted=False, end_lost=end_lost) == info.duration_ms
     return result
 
 
@@ -194,32 +194,26 @@ def scan(samples: Samples, path: Path, start_ms: int = 0) -> Scan:
 def test_damage_is_noticed_in_every_container(samples: Samples, suffix: str):
     whole = samples.video(f"минута.{suffix}", seconds=60)
     healthy = scan(samples, whole)
-    assert healthy.damage == []
-    assert healthy.position_ms == pytest.approx(60_000, abs=500)
+    assert healthy.damage == [], healthy.last_error
+    assert healthy.position_ms == pytest.approx(60_000, abs=1_000)
 
-    broken = scan(samples, samples.damaged(f"испорчена.{suffix}", whole))
-    assert broken.damage, "сбой в середине файла не замечен"
-
-
-@pytest.mark.parametrize("name", ["без звука.mp4", "редкие ключевые кадры.mkv"])
-def test_recording_is_scanned_to_the_end(samples: Samples, name: str):
-    tracks = 0 if "без звука" in name else 1
-    path = samples.video(name, *H264, "-g", "600", *AAC, tracks=tracks, seconds=60)
-    result = scan(samples, path)
-    assert result.position_ms == pytest.approx(60_000, abs=500), "ход виден и между ключевыми кадрами"
-    assert result.damage == []
+    places = scan(samples, samples.damaged(f"испорчена.{suffix}", whole)).damage
+    assert places, "сбой в середине файла не замечен"
+    assert 20_000 < places[0].start_ms < 40_000
+    assert places[-1].end_ms < 50_000
 
 
 def test_scan_can_start_from_the_middle(samples: Samples):
     result = scan(samples, samples.video("минута.mp4", seconds=60), start_ms=30_000)
-    assert result.position_ms == pytest.approx(60_000, abs=500)
-    assert result.damage == []
+    assert result.position_ms == pytest.approx(60_000, abs=1_000)
+    assert result.damage == [], result.last_error
 
 
 @pytest.mark.parametrize(
     ("name", "drop"),
     [
         ("звук пропал до начала записи.mkv", ("-bsf:a", "noise=drop=1")),
+        ("звук короче картинки.mkv", ("-bsf:a", r"noise=drop=gt(pts*tb\,30)")),
         ("картинка короче звука.mkv", ("-bsf:v", r"noise=drop=gt(pts*tb\,30)")),
     ],
 )
@@ -227,8 +221,16 @@ def test_tracks_of_different_length_are_not_damage(samples: Samples, name: str, 
     path = samples.folder / name
     samples.run("-i", samples.video("минута.mkv", seconds=60), "-map", "0", "-c", "copy", *drop, path)
     result = scan(samples, path)
-    assert result.position_ms < 40_000
-    assert result.damage == []
+    assert result.damage == [], result.last_error
+    assert reaches(samples.tools, path, 55_000)
+    assert not reaches(samples.tools, path, 65_000)
+
+
+def test_picture_without_sound_and_with_rare_key_frames_is_not_damage(samples: Samples):
+    path = samples.video("без звука.mp4", *H264, "-g", "600", tracks=0, seconds=60)
+    result = scan(samples, path)
+    assert result.position_ms < 10_000, "ключевой кадр в этой записи один, и он в самом начале"
+    assert result.damage == [], result.last_error
 
 
 def test_file_without_its_end_is_damaged(samples: Samples):
@@ -239,7 +241,7 @@ def test_file_without_its_end_is_damaged(samples: Samples):
     cut = samples.folder / "не докопирован.mp4"
     cut.write_bytes(data[: len(data) // 2])
     (damage,) = scan(samples, cut).damage
-    assert 0 < damage.start_ms < 40_000
+    assert 20_000 < damage.start_ms < 40_000
     assert damage.end_ms == pytest.approx(60_000, abs=500)
 
 
@@ -254,60 +256,78 @@ def test_unknown_sound_does_not_stop_the_scan(samples: Samples):
     assert scan(samples, path).damage == []
 
 
-def output(*steps: int | str) -> list[str]:
-    return [f"out_time_us={step * 1_000_000}" if isinstance(step, int) else step for step in steps]
+def output(*steps: float | str) -> list[str]:
+    """Вывод FFmpeg: числа — время проверенных кадров в секундах."""
+    return [step if isinstance(step, str) else f"checked={step:g}" for step in steps]
 
 
 ERROR = "[aac @ 0x55] [error] channel element 0.0 is not allocated"
 
 
 def test_errors_are_placed_between_the_nearest_marks():
-    result = Scan()
-    assert list(result.read(output(10, 20, ERROR, ERROR, 30, 100, "progress=end"))) == [
-        10_000, 20_000, 30_000, 100_000,
-    ]  # fmt: skip
+    result = Scan(100_000)
+    assert list(result.read(output(10, 20, ERROR, ERROR, 30, 99))) == [10_000, 20_000, 30_000, 99_000]
     assert result.damage == [Damage(start_ms=20_000, end_ms=30_000)]
-    assert result.finish(100_000, interrupted=False) == 100_000
+    assert result.finish(interrupted=False) == 100_000
     assert len(result.damage) == 1
 
 
+def test_hole_in_the_data_belongs_to_the_damage():
+    """Ошибка чтения приходит раньше, чем раскодируются последние кадры перед ней."""
+    result = Scan(100_000)
+    list(result.read(output(10, "[matroska @ 0x1] [error] 0x00 at pos 7 invalid", 10.5, 16, 16.5)))
+    assert result.damage == [Damage(start_ms=10_000, end_ms=16_000)]
+
+
 def test_close_failures_are_one_place_and_distant_are_not():
-    result = Scan()
+    result = Scan(120_000)
     list(result.read(output(10, ERROR, 20, 30, ERROR, 40, 100, ERROR, 110)))
     assert [(d.start_ms, d.end_ms) for d in result.damage] == [(10_000, 40_000), (100_000, 110_000)]
 
 
+def test_marks_and_errors_may_share_a_line():
+    """Их печатают разные потоки FFmpeg, и строка иногда рвётся посередине."""
+    result = Scan(100_000)
+    list(
+        result.read(["checked=10", "[h264 @ 0x55] checked=11", "[error] no frame!checked=12.5", "checked=13"])
+    )
+    assert result.damage == [Damage(start_ms=11_000, end_ms=12_500)]
+
+
 def test_lost_end_is_damage():
-    result = Scan()
+    result = Scan(52_000)
     list(result.read(output(10, 50)))
-    assert result.missing_from(52_000) is None, "дорожки расходятся на пару секунд, это обычно"
-    assert result.missing_from(100_000) == 95_000
-    result.finish(100_000, interrupted=False, end_lost=True)
+    assert result.missing_from() is None, "дорожки расходятся на пару секунд, это обычно"
+    result = Scan(100_000)
+    list(result.read(output(10, 50)))
+    assert result.missing_from() == 95_000
+    result.finish(interrupted=False, end_lost=True)
     assert result.damage == [Damage(start_ms=50_000, end_ms=100_000)]
 
 
-def test_marks_of_the_decoded_streams_are_ignored():
-    result = Scan()
-    marks = output(10, 864_000, 864_020, "out_time_us=N/A", 30)
-    assert list(result.read(marks)) == [10_000, 30_000]
+def test_impossible_time_is_ignored():
+    result = Scan(100_000)
+    marks = output(10, "checked=inf", "checked=-0.02", "checked=1e+09", "checked=", 20)
+    assert list(result.read(marks)) == [10_000, 20_000]
 
 
 def test_torn_end_of_interrupted_recording_is_not_damage():
-    result = Scan()
-    list(result.read(output(10, ERROR, 20, 90, "[matroska @ 0x1] [error] File ended prematurely", 97)))
-    assert result.finish(93_000, interrupted=True) == 97_000
+    result = Scan(93_000)
+    torn = "[matroska @ 0x1] [error] File ended prematurely"
+    list(result.read(output(10, ERROR, 20, 90, torn, 96, 97)))
+    assert result.finish(interrupted=True) == 97_000
     assert result.damage == [Damage(start_ms=10_000, end_ms=20_000)]
 
 
-def test_remarks_about_the_check_itself_are_ignored():
-    result = Scan(start_ms=60_000)
-    lines = output(
-        "out_time_us=N/A",
-        ERROR,  # первые кадры после перемотки
-        10,
-        "[null @ 0x1] [error] Application provided invalid, non monotonically increasing dts to muxer",
-        "[aist#0:1/pcm_s16le @ 0x1] [warning] Guessed Channel Layout: mono",
-        20,
-    )
-    assert list(result.read(lines)) == [70_000, 80_000]
+def test_continued_check_does_not_count_its_own_first_errors():
+    result = Scan(100_000, start_ms=60_000)
+    lines = output(ERROR, 0.5, ERROR, 1.5, 2, "[null @ 0x1] [error] Application provided invalid dts", 20)
+    assert list(result.read(lines)) == [78_000], "первые две секунды повторяют уже проверенное"
     assert result.damage == []
+
+
+def test_continued_check_notices_that_nothing_is_read_any_more():
+    result = Scan(100_000, start_ms=60_000)
+    assert list(result.read(output(ERROR, ERROR))) == []
+    result.finish(interrupted=False)
+    assert result.damage == [Damage(start_ms=60_000, end_ms=100_000)]
