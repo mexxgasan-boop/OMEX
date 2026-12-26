@@ -25,7 +25,7 @@ $env:MEXEDIT_DATA_DIR = "C:\temp\mexedit\data"
 $env:MEXEDIT_VIDEOS_DIR = "C:\temp\mexedit\videos"
 ```
 
-В Linux всё работает так же, кроме проверок самой Windows; FFmpeg берётся из `PATH`.
+В Linux всё работает так же, кроме проверок самой Windows. FFmpeg 7 или новее должен быть в `PATH`.
 
 ## Команды
 
@@ -50,6 +50,13 @@ $env:MEXEDIT_VIDEOS_DIR = "C:\temp\mexedit\videos"
 | `uv run ruff check . ../packaging`, `uv run ruff format . ../packaging` | Проверка и форматирование |
 | `uv run mypy` | Проверка типов |
 
+Записи для тестов делает сам FFmpeg: в публичном репозитории видео быть не должно. Без FFmpeg 7 или новее
+такие тесты пропускаются. Чтобы они взяли сборку из поставки, перед запуском укажите её:
+
+```powershell
+$env:FFMPEG_DIR = Resolve-Path ..\build\runtime\ffmpeg
+```
+
 ## Как устроен код
 
 Общая схема и структура каталогов — в [`ARCHITECTURE.md`](ARCHITECTURE.md). Несколько правил, на которых
@@ -60,9 +67,12 @@ $env:MEXEDIT_VIDEOS_DIR = "C:\temp\mexedit\videos"
 - **Настройки описаны один раз**, в [`schema.py`](backend/src/mexedit/settings/schema.py). Типы и пределы для
   интерфейса создаются оттуда.
 - **У ошибки есть код.** Backend возвращает код и подробности, текст на языке пользователя живёт в `i18n`.
-- **Внешние программы запускает `subprocess`** в отдельном потоке, см. [`process.py`](backend/src/mexedit/system/process.py).
-  `asyncio.create_subprocess_exec` в Windows не сработает: выбранный цикл событий его не поддерживает
-  (причина выбора — в `server.py`).
+- **Внешние программы запускаются через [`process.py`](backend/src/mexedit/system/process.py)** в отдельном потоке:
+  тогда они не переживут остановку backend. `asyncio.create_subprocess_exec` в Windows не сработает: выбранный цикл
+  событий его не поддерживает (причина выбора — в `server.py`).
+- **Файл записи открывает [`source.py`](backend/src/mexedit/media/source.py)**, а FFmpeg получает его через
+  `input_options` или `open_at`. Без них FFmpeg принял бы и список воспроизведения, который ссылается на другие
+  файлы и адреса в сети.
 - **Комментарии и документация — на русском**, имена в коде — на английском.
 
 ### Добавить настройку
@@ -78,11 +88,12 @@ $env:MEXEDIT_VIDEOS_DIR = "C:\temp\mexedit\videos"
 ```powershell
 cd backend
 uv run alembic upgrade head      # база разработчика .dev-migrations.db
-uv run alembic revision --autogenerate -m "что изменилось" --rev-id 0002
+uv run alembic revision --autogenerate -m "что изменилось" --rev-id 0003
 ```
 
 Созданный файл проверьте руками. Миграции, которые уже вышли в выпуске, не меняются: добавляйте новую.
-Тест сверяет модели с миграциями, забытая миграция не пройдёт.
+Тест сверяет модели с миграциями, забытая миграция не пройдёт. Пересоздавать таблицу в миграции можно: внешние
+ключи на это время выключены, а связи приложение проверит после обновления.
 
 ### Добавить текст
 
