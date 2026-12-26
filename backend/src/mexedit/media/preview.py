@@ -78,10 +78,12 @@ class LightCopy(StreamingResponse):
 
     media_type = "video/x-matroska"
 
-    def __init__(self, tools: FfmpegTools, path: Path, container: str, start_s: float) -> None:
+    def __init__(
+        self, tools: FfmpegTools, path: Path, container: str, start_s: float, *, sound: bool
+    ) -> None:
         super().__init__(iter(()), headers={"Accept-Ranges": "none", "Cache-Control": "no-store"})
         self._executable = tools.ffmpeg
-        self._args = [*_open_at(path, container, start_s), *_LIGHT_COPY]
+        self._args = [*_open_at(path, container, start_s), *(_LIGHT_SOUND if sound else ()), *_LIGHT_PICTURE]
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         # Ошибки здесь никто не читает, а заполненный ими канал остановил бы FFmpeg. О повреждениях
@@ -98,11 +100,10 @@ def _open_at(path: Path, container: str, start_s: float) -> list[str]:
     return ["-ss", f"{start_s - preroll:.3f}", *input_options(path), "-ss", f"{preroll:.3f}"]
 
 
-_LIGHT_COPY = (
-    *("-map", "0:V:0", "-map", "0:a:0?"),
-    *("-vf", "scale=-2:'min(720,ih)'", "-pix_fmt", "yuv420p"),
+_LIGHT_SOUND = ("-map", "0:a:0", "-c:a", "aac", "-b:a", "160k", "-ac", "2")
+_LIGHT_PICTURE = (
+    *("-map", "0:V:0", "-vf", "scale=-2:'min(720,ih)'", "-pix_fmt", "yuv420p"),
     *("-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency", "-crf", "23", "-g", "60"),
-    *("-c:a", "aac", "-b:a", "160k", "-ac", "2"),
     # Обычный MKV дописывается в конце. Здесь конца не будет, а длительность окно знает от backend.
     *("-f", "matroska", "-live", "1", "pipe:1"),
 )

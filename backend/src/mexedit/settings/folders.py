@@ -13,6 +13,7 @@ from typing import Literal
 from mexedit.core.errors import AppError
 from mexedit.core.paths import absolute_path
 from mexedit.core.schema import OutputModel
+from mexedit.system.cloud import cloud_provider
 
 log = logging.getLogger("mexedit.storage")
 
@@ -24,6 +25,8 @@ class FolderState(OutputModel):
     status: FolderStatus
     free_bytes: int | None = None
     total_bytes: int | None = None
+    cloud: str | None = None
+    """Облако, куда содержимое папки уходит само, например OneDrive."""
 
 
 def inspect_folder(path: Path) -> FolderState:
@@ -49,7 +52,9 @@ def inspect_folder(path: Path) -> FolderState:
         status = "not_a_folder"
     else:
         status = "ready" if _can_write(path) else "not_writable"
-    return FolderState(path=path, status=status, free_bytes=free, total_bytes=total)
+    return FolderState(
+        path=path, status=status, free_bytes=free, total_bytes=total, cloud=cloud_provider(existing)
+    )
 
 
 def prepare_folder(raw: str | Path) -> Path:

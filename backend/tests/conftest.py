@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import secrets
 from collections.abc import Iterator
 from pathlib import Path
@@ -16,14 +17,19 @@ from mexedit.system.ffmpeg import find_ffmpeg
 from samples import Samples
 from support import FFMPEG_DIR, ORIGIN, PORT
 
+_OLDEST_FFMPEG = 7
+"""Более старые отмеряют ход по самому быстрому потоку, а не по отстающему. В поставке — версия 8."""
+
 
 @pytest.fixture(scope="session")
 def samples(tmp_path_factory: pytest.TempPathFactory) -> Samples:
     tools = find_ffmpeg(FFMPEG_DIR)
-    if tools is None:
+    version = re.match(r"n?(\d+)", tools.version() or "") if tools else None
+    if tools is None or version is None or int(version.group(1)) < _OLDEST_FFMPEG:
+        problem = f"нужен FFmpeg не старше {_OLDEST_FFMPEG}-й версии: задайте FFMPEG_DIR"
         # На сборочном сервере пропуск выглядел бы как успешная проверка.
-        assert not os.environ.get("CI"), "проверкам нужен FFmpeg: задайте FFMPEG_DIR"
-        pytest.skip("FFmpeg не найден")
+        assert not os.environ.get("CI"), problem
+        pytest.skip(problem)
     return Samples(tools, tmp_path_factory.mktemp("Записи 100%"))
 
 

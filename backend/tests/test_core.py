@@ -259,3 +259,16 @@ def test_low_disk_space_is_a_warning(tmp_path: Path, monkeypatch):
     assert disk(500 * 1024**3).code == "ok"
     low = disk(3 * 1024**3)
     assert (low.status, low.code, low.details["free_bytes"]) == ("warning", "low_space", 3 * 1024**3)
+
+
+def test_folders_synchronized_with_a_cloud_are_a_warning(tmp_path: Path, monkeypatch):
+    storage = default_settings(tmp_path / "v", tmp_path / "d").storage
+    for _, folder in storage:
+        folder.mkdir(parents=True)
+    monkeypatch.setattr(
+        "mexedit.settings.folders.cloud_provider",
+        lambda folder: "OneDrive" if folder == storage.originals_dir else None,
+    )
+    check = next(c for c in SystemChecks(computer(), None).run(storage) if c.id == "storage")
+    assert (check.status, check.code) == ("warning", "cloud")
+    assert check.details == {"path": str(storage.originals_dir), "cloud": "OneDrive"}

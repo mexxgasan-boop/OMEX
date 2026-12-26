@@ -106,6 +106,10 @@ def _check_storage(storage: StorageSettings) -> Check:
     for state in states:
         if state.status != "ready":
             return Check(id="storage", status="error", code=state.status, details={"path": str(state.path)})
+    synced = next((state for state in states if state.cloud), None)
+    if synced:
+        details: dict[str, str | int | None] = {"path": str(synced.path), "cloud": synced.cloud}
+        return Check(id="storage", status="warning", code="cloud", details=details)
     known = [state for state in states if state.free_bytes is not None]
     if not known:
         return Check(id="storage", status="ok", code="ok", details={"free_bytes": None})

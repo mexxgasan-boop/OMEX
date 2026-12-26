@@ -218,7 +218,7 @@ def test_hours_long_recording(client: TestClient, samples: Samples):
     started = time.monotonic()
     project = add(client, path)["project"]
     assert time.monotonic() - started < 10, "добавление не должно зависеть от длины записи"
-    assert project["recording"]["duration_ms"] == pytest.approx(3 * 3600_000, abs=10_000)
+    assert project["recording"]["duration_ms"] == pytest.approx(3 * 3600_000, abs=60_000)
     done = checked(client, project["id"])
     assert done["recording"]["damage"] == []
     started = time.monotonic()

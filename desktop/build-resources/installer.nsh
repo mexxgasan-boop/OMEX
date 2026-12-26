@@ -109,6 +109,7 @@ ManifestDPIAware true
     SetShellVarContext current
     Delete "$LOCALAPPDATA\${PRODUCT_NAME}\mexedit.db*"
     RMDir /r "$LOCALAPPDATA\${PRODUCT_NAME}\backups"
+    RMDir /r "$LOCALAPPDATA\${PRODUCT_NAME}\covers"
     RMDir /r "$LOCALAPPDATA\${PRODUCT_NAME}\logs"
     RMDir /r "$LOCALAPPDATA\${PRODUCT_NAME}\models"
     RMDir /r "$LOCALAPPDATA\${PRODUCT_NAME}\shell"

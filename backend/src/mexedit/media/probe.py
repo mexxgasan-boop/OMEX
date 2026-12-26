@@ -20,8 +20,11 @@ from mexedit.system.process import run_tool
 
 log = logging.getLogger("mexedit.video")
 
-_TIMEOUT_S = 60
+_TIMEOUT_S = 180
+"""Обычно хватает долей секунды. Но у MP4, который OBS пишет частями, оглавление разбросано по всему
+файлу, и жёсткий диск собирает его минуту и дольше."""
 _MAX_FPS = 1000
+UNKNOWN_CODEC = "unknown"
 
 
 @dataclass(frozen=True, slots=True)
@@ -105,11 +108,16 @@ def probe(tools: FfmpegTools, path: Path) -> VideoInfo:
         height=height,
         fps=_fps(picture),
         video_codec=picture.codec_name,
-        audio_codec=sounds[0].codec_name or "unknown" if sounds else None,
+        audio_codec=sounds[0].codec_name or UNKNOWN_CODEC if sounds else None,
         audio_track_count=len(sounds),
         interrupted=cut is not None,
         answer=json.loads(text),
     )
+
+
+def has_sound(audio_codec: str | None) -> bool:
+    """Есть ли звук, который можно раскодировать. С незнакомым кодеком FFmpeg не начнёт работу вовсе."""
+    return audio_codec not in (None, UNKNOWN_CODEC)
 
 
 def _refusal(path: Path, why: str) -> AppError:

@@ -11,8 +11,8 @@ import pytest
 from mexedit.core.errors import AppError
 from mexedit.media.matroska import interrupted_at
 from mexedit.media.preview import take_cover, window_can_play
-from mexedit.media.probe import _fps, _Stream, probe
-from mexedit.media.scan import Damage, Scan, scan_args
+from mexedit.media.probe import _fps, _Stream, has_sound, probe
+from mexedit.media.scan import Damage, Scan, reaches, scan_args
 from mexedit.media.source import open_source
 from samples import AAC, H264, Samples
 
@@ -178,10 +178,15 @@ def test_garbage_does_not_break_the_search_for_the_end(tmp_path: Path, content: 
 
 
 def scan(samples: Samples, path: Path, start_ms: int = 0) -> Scan:
+    """Проверка целиком, с тем же итогом, что и в приложении."""
+    info = probe(samples.tools, path)
     result = Scan(start_ms)
-    command = [str(samples.tools.ffmpeg), *scan_args(path, start_ms)]
+    command = [str(samples.tools.ffmpeg), *scan_args(path, start_ms, sound=has_sound(info.audio_codec))]
     done = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=True)
     list(result.read(done.stdout.decode("utf-8", "replace").splitlines()))
+    last_ms = result.missing_from(info.duration_ms)
+    end_lost = last_ms is not None and not reaches(samples.tools, path, last_ms)
+    assert result.finish(info.duration_ms, interrupted=False, end_lost=end_lost) == info.duration_ms
     return result
 
 
@@ -189,27 +194,64 @@ def scan(samples: Samples, path: Path, start_ms: int = 0) -> Scan:
 def test_damage_is_noticed_in_every_container(samples: Samples, suffix: str):
     whole = samples.video(f"минута.{suffix}", seconds=60)
     healthy = scan(samples, whole)
-    assert healthy.finish(60_000, interrupted=False) == 60_000
     assert healthy.damage == []
     assert healthy.position_ms == pytest.approx(60_000, abs=500)
 
     broken = scan(samples, samples.damaged(f"испорчена.{suffix}", whole))
-    broken.finish(60_000, interrupted=False)
     assert broken.damage, "сбой в середине файла не замечен"
 
 
-def test_silent_recording_is_scanned_to_the_end(samples: Samples):
-    path = samples.video("без звука минута.mp4", *H264, "-g", "600", tracks=0, seconds=60)
+@pytest.mark.parametrize("name", ["без звука.mp4", "редкие ключевые кадры.mkv"])
+def test_recording_is_scanned_to_the_end(samples: Samples, name: str):
+    tracks = 0 if "без звука" in name else 1
+    path = samples.video(name, *H264, "-g", "600", *AAC, tracks=tracks, seconds=60)
     result = scan(samples, path)
-    result.finish(60_000, interrupted=False)
+    assert result.position_ms == pytest.approx(60_000, abs=500), "ход виден и между ключевыми кадрами"
     assert result.damage == []
 
 
 def test_scan_can_start_from_the_middle(samples: Samples):
     result = scan(samples, samples.video("минута.mp4", seconds=60), start_ms=30_000)
     assert result.position_ms == pytest.approx(60_000, abs=500)
-    result.finish(60_000, interrupted=False)
     assert result.damage == []
+
+
+@pytest.mark.parametrize(
+    ("name", "drop"),
+    [
+        ("звук пропал до начала записи.mkv", ("-bsf:a", "noise=drop=1")),
+        ("картинка короче звука.mkv", ("-bsf:v", r"noise=drop=gt(pts*tb\,30)")),
+    ],
+)
+def test_tracks_of_different_length_are_not_damage(samples: Samples, name: str, drop: tuple[str, str]):
+    path = samples.folder / name
+    samples.run("-i", samples.video("минута.mkv", seconds=60), "-map", "0", "-c", "copy", *drop, path)
+    result = scan(samples, path)
+    assert result.position_ms < 40_000
+    assert result.damage == []
+
+
+def test_file_without_its_end_is_damaged(samples: Samples):
+    whole = samples.folder / "оглавление в начале.mp4"
+    minute = samples.video("минута.mp4", seconds=60)
+    samples.run("-i", minute, "-c", "copy", "-movflags", "+faststart", whole)
+    data = whole.read_bytes()
+    cut = samples.folder / "не докопирован.mp4"
+    cut.write_bytes(data[: len(data) // 2])
+    (damage,) = scan(samples, cut).damage
+    assert 0 < damage.start_ms < 40_000
+    assert damage.end_ms == pytest.approx(60_000, abs=500)
+
+
+def test_unknown_sound_does_not_stop_the_scan(samples: Samples):
+    data = samples.video("минута.mkv", seconds=60).read_bytes()
+    path = samples.folder / "неизвестный звук.mkv"
+    assert data.count(b"A_AAC") == 1
+    path.write_bytes(data.replace(b"A_AAC", b"A_NEW"))
+    info = probe(samples.tools, path)
+    assert info.audio_track_count == 1
+    assert not has_sound(info.audio_codec)
+    assert scan(samples, path).damage == []
 
 
 def output(*steps: int | str) -> list[str]:
@@ -238,8 +280,16 @@ def test_close_failures_are_one_place_and_distant_are_not():
 def test_lost_end_is_damage():
     result = Scan()
     list(result.read(output(10, 50)))
-    result.finish(100_000, interrupted=False)
+    assert result.missing_from(52_000) is None, "дорожки расходятся на пару секунд, это обычно"
+    assert result.missing_from(100_000) == 95_000
+    result.finish(100_000, interrupted=False, end_lost=True)
     assert result.damage == [Damage(start_ms=50_000, end_ms=100_000)]
+
+
+def test_marks_of_the_decoded_streams_are_ignored():
+    result = Scan()
+    marks = output(10, 864_000, 864_020, "out_time_us=N/A", 30)
+    assert list(result.read(marks)) == [10_000, 30_000]
 
 
 def test_torn_end_of_interrupted_recording_is_not_damage():

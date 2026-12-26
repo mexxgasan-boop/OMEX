@@ -12,6 +12,7 @@ from mexedit.core.schema import OutputModel
 from mexedit.db.models import JobKind, Project, SourceStatus, SourceVideo
 from mexedit.jobs.queue import JobView
 from mexedit.media.preview import window_can_play
+from mexedit.media.probe import UNKNOWN_CODEC
 from mexedit.media.scan import Damage
 
 
@@ -71,7 +72,7 @@ def _audio(stream: dict[str, Any]) -> AudioTrack:
     tags = {name.lower(): value for name, value in stream.get("tags", {}).items()}
     language = tags.get("language")
     return AudioTrack(
-        codec=stream.get("codec_name", ""),
+        codec=stream.get("codec_name", UNKNOWN_CODEC),
         channels=stream.get("channels", 0),
         title=tags.get("title"),
         language=None if language == "und" else language,

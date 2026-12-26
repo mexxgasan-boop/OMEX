@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import os
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -258,3 +260,52 @@ def test_folder_without_write_permission_is_reported(tmp_path):
         assert caught.value.code == "folder_not_writable"
     finally:
         subprocess.run(["icacls", str(locked), "/remove:d", user], check=True, capture_output=True)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="облачные папки определяет Windows")
+def test_synchronized_folder_is_recognized(tmp_path):
+    root = tmp_path / "OneDrive — Личное"
+    (root / "Видео").mkdir(parents=True)
+    with registered_cloud(root):
+        assert inspect_folder(root / "Видео").cloud == "OneDrive"
+        assert inspect_folder(root / "Видео" / "ещё" / "нет").cloud == "OneDrive"
+        assert inspect_folder(tmp_path).cloud is None
+
+
+@contextmanager
+def registered_cloud(root: Path) -> Iterator[None]:
+    """Объявляет папку облачной через cfapi.h, как это делает клиент OneDrive."""
+    import ctypes
+    from ctypes import wintypes
+
+    class Registration(ctypes.Structure):
+        _fields_ = (
+            ("size", wintypes.ULONG),
+            ("provider", wintypes.LPCWSTR),
+            ("version", wintypes.LPCWSTR),
+            ("root_identity", ctypes.c_void_p),
+            ("root_identity_size", wintypes.DWORD),
+            ("file_identity", ctypes.c_void_p),
+            ("file_identity_size", wintypes.DWORD),
+            ("provider_id", ctypes.c_byte * 16),
+        )
+
+    class Policies(ctypes.Structure):
+        _fields_ = (
+            ("size", wintypes.ULONG),
+            ("hydration", wintypes.USHORT * 2),
+            ("population", wintypes.USHORT * 2),
+            ("in_sync", wintypes.DWORD),
+            ("hard_links", wintypes.DWORD),
+            ("placeholders", wintypes.DWORD),
+        )
+
+    always_full = (wintypes.USHORT * 2)(3, 0)
+    registration = Registration(ctypes.sizeof(Registration), "OneDrive", "1.0")
+    policies = Policies(ctypes.sizeof(Policies), always_full, always_full)
+    cldapi, path = ctypes.OleDLL("cldapi"), ctypes.c_wchar_p(str(root))
+    cldapi.CfRegisterSyncRoot(path, ctypes.byref(registration), ctypes.byref(policies), 0)
+    try:
+        yield
+    finally:
+        cldapi.CfUnregisterSyncRoot(path)
