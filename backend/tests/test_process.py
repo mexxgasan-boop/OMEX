@@ -6,6 +6,7 @@ import http.client
 import json
 import secrets
 import socket
+import sqlite3
 import struct
 import subprocess
 import sys
@@ -18,6 +19,7 @@ import pytest
 from websockets.exceptions import ConnectionClosed
 from websockets.sync.client import ClientConnection, connect
 
+from samples import Samples
 from support import ORIGIN
 
 START_LIMIT_S = 60
@@ -59,8 +61,14 @@ class Backend:
         return event
 
     def get(self, path: str, token: str | None = None) -> tuple[int, str]:
+        return self.ask("GET", path, token=token)
+
+    def ask(
+        self, method: str, path: str, body: object = None, *, token: str | None = None
+    ) -> tuple[int, str]:
+        headers = {"Authorization": f"Bearer {token or self.token}", "Content-Type": "application/json"}
         with closing(http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)) as connection:
-            connection.request("GET", path, headers={"Authorization": f"Bearer {token or self.token}"})
+            connection.request(method, path, json.dumps(body) if body else None, headers)
             answer = connection.getresponse()
             return answer.status, answer.read().decode()
 
@@ -204,13 +212,8 @@ def test_unknown_commands_are_ignored(launch_backend):
 def test_settings_survive_restart_of_the_process(launch_backend, tmp_path):
     first = launch_backend()
     first.start()
-    with closing(http.client.HTTPConnection("127.0.0.1", first.port, timeout=30)) as connection:
-        body = json.dumps(
-            {"storage": {"exports_dir": str(tmp_path / "Готовое")}, "interface": {"language": "en"}}
-        )
-        headers = {"Authorization": f"Bearer {first.token}", "Content-Type": "application/json"}
-        connection.request("PATCH", "/api/settings", body, headers)
-        assert connection.getresponse().status == 200
+    change = {"storage": {"exports_dir": str(tmp_path / "Готовое")}, "interface": {"language": "en"}}
+    assert first.ask("PATCH", "/api/settings", change)[0] == 200
     first.process.kill()  # аварийное завершение сразу после изменения
     first.process.wait()
 
@@ -252,3 +255,54 @@ def test_unusable_data_folder_is_reported(launch_backend, tmp_path):
     (tmp_path / "занято").write_text("файл")
     event = launch_backend(data_dir=str(tmp_path / "занято")).start()
     assert (event["event"], event["code"]) == ("fatal", "data_dir_unavailable")
+
+
+# --- Работа с записями --------------------------------------------------------------------------
+
+
+def start_check(launch_backend, samples: Samples) -> tuple[Backend, dict]:
+    """Backend, который прямо сейчас проверяет часовую запись."""
+    backend = launch_backend(ffmpeg_dir=str(samples.tools.ffmpeg.parent))
+    ready = backend.start()
+    status, answer = backend.ask("POST", "/api/projects", {"path": str(samples.long("час.mkv", hours=1))})
+    assert status == 200, answer
+    wait_for_check(backend, "running")
+    return backend, ready
+
+
+def wait_for_check(backend: Backend, status: str) -> dict:
+    deadline = time.monotonic() + START_LIMIT_S
+    while True:
+        (project,) = json.loads(backend.get("/api/projects")[1])
+        if project["check"]["status"] == status:
+            return project
+        assert time.monotonic() < deadline, project["check"]
+        time.sleep(0.02)
+
+
+def test_interrupted_check_continues_after_restart(launch_backend, samples: Samples):
+    first, _ = start_check(launch_backend, samples)
+    time.sleep(0.5)
+    first.write(b'{"cmd": "shutdown"}')
+    assert first.process.wait(START_LIMIT_S) == 0
+    with closing(sqlite3.connect(first.data_dir / "mexedit.db")) as raw:
+        ((status, progress),) = raw.execute("SELECT status, progress FROM analysis_jobs").fetchall()
+    assert status == "queued", "закрытие не ждёт конца проверки и не отменяет её"
+    assert 0 < progress < 1
+
+    second = launch_backend(ffmpeg_dir=str(samples.tools.ffmpeg.parent))
+    second.start()
+    project = wait_for_check(second, "completed")
+    assert project["recording"]["damage"] == []
+    assert "Продолжаются прерванные задачи: [1]" in second.logs()
+    errors = second.data_dir / "logs" / "errors.log"
+    assert not errors.exists(), errors.read_text(encoding="utf-8")
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="за этим следит Windows")
+def test_ffmpeg_does_not_outlive_killed_backend(launch_backend, samples: Samples):
+    _, ready = start_check(launch_backend, samples)
+    server = psutil.Process(ready["pid"])
+    (ffmpeg,) = (child for child in server.children() if child.name() == "ffmpeg.exe")
+    server.kill()
+    ffmpeg.wait(10)

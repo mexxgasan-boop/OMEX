@@ -8,7 +8,7 @@ from datetime import datetime
 from sqlalchemy import CheckConstraint, ForeignKey, Index, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from mexedit.db.base import Base, JsonDict, Timestamps, enum_type
+from mexedit.db.base import Base, JsonDict, JsonList, Timestamps, enum_type
 
 
 class SourceKind(enum.StrEnum):
@@ -19,7 +19,6 @@ class SourceKind(enum.StrEnum):
 class SourceStatus(enum.StrEnum):
     AVAILABLE = "available"
     MISSING = "missing"
-    DAMAGED = "damaged"
 
 
 class JobStatus(enum.StrEnum):
@@ -29,6 +28,12 @@ class JobStatus(enum.StrEnum):
     COMPLETED = "completed"
     FAILED = "failed"
     CANCELLED = "cancelled"
+
+
+class JobKind(enum.StrEnum):
+    CHECK = "check"
+    """Проверка записи на повреждения: начинается сама после добавления."""
+    ANALYSIS = "analysis"
 
 
 class SignalKind(enum.StrEnum):
@@ -71,6 +76,7 @@ class SourceVideo(Timestamps, Base):
     file_size: Mapped[int]
     fingerprint: Mapped[str | None] = mapped_column(String(64), index=True)
     """Хеш размера, начала и конца файла: узнаёт запись после переноса в другую папку."""
+    container: Mapped[str] = mapped_column(String(16))
     duration_ms: Mapped[int]
     width: Mapped[int]
     height: Mapped[int]
@@ -79,6 +85,10 @@ class SourceVideo(Timestamps, Base):
     video_codec: Mapped[str] = mapped_column(String(32))
     audio_codec: Mapped[str | None] = mapped_column(String(32))
     audio_track_count: Mapped[int] = mapped_column(default=0)
+    interrupted: Mapped[bool] = mapped_column(default=False)
+    """Программа записи закрылась аварийно: файл не дописан, быстрой перемотки в нём нет."""
+    damage: Mapped[JsonList] = mapped_column(default=list)
+    """Места, которые не удалось прочитать при проверке."""
     probe: Mapped[JsonDict] = mapped_column(default=dict)
     """Полный ответ ffprobe."""
     webcam_region: Mapped[JsonDict | None]
@@ -101,6 +111,7 @@ class AnalysisJob(Timestamps, Base):
     source_video_id: Mapped[int] = mapped_column(
         ForeignKey("source_videos.id", ondelete="CASCADE"), index=True
     )
+    kind: Mapped[JobKind] = mapped_column(enum_type(JobKind), default=JobKind.ANALYSIS)
     status: Mapped[JobStatus] = mapped_column(enum_type(JobStatus), default=JobStatus.QUEUED, index=True)
     stage: Mapped[str | None] = mapped_column(String(64))
     progress: Mapped[float] = mapped_column(default=0.0)

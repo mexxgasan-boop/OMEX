@@ -12,7 +12,7 @@ from starlette.middleware.cors import CORSMiddleware
 from mexedit import __version__
 from mexedit.api.errors import CrashGuardMiddleware, install_error_handlers
 from mexedit.api.models import ErrorResponse
-from mexedit.api.routes import dashboard, events, settings, system
+from mexedit.api.routes import dashboard, events, jobs, projects, settings, system
 from mexedit.api.security import LocalOnlyMiddleware
 from mexedit.core.context import AppContext
 
@@ -28,7 +28,7 @@ def create_api() -> FastAPI:
         openapi_url=None,
         responses={"4XX": {"model": ErrorResponse}, "5XX": {"model": ErrorResponse}},
     )
-    for module in (system, settings, dashboard, events):
+    for module in (system, settings, dashboard, projects, jobs, events):
         api.include_router(module.router)
     install_error_handlers(api)
     return api
@@ -60,9 +60,11 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     context: AppContext = app.state.context
     context.events.bind(asyncio.get_running_loop())
     metrics = asyncio.create_task(events.publish_metrics(context))
+    await asyncio.to_thread(context.jobs.start)
     try:
         yield
     finally:
+        await asyncio.to_thread(context.jobs.stop)
         context.events.bind(None)
         metrics.cancel()
         with suppress(asyncio.CancelledError):

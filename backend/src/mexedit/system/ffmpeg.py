@@ -29,9 +29,9 @@ class FfmpegTools:
         except (OSError, subprocess.TimeoutExpired) as exc:
             log.error("FFmpeg не запускается: %s", exc)
             return None
-        match = re.match(r"ffmpeg version (\S+)", done.stdout)
+        match = re.match(r"ffmpeg version (\S+)", done.stdout.decode("utf-8", "replace"))
         if done.returncode != 0 or not match:
-            log.error("FFmpeg не запускается (код %s): %s", done.returncode, _reason(done.stderr))
+            log.error("FFmpeg не запускается (код %s): %s", done.returncode, reason(done.stderr))
             return None
         return match.group(1)
 
@@ -50,13 +50,13 @@ class FfmpegTools:
             log.warning("Проверка кодировщика %s не выполнена: %s", encoder, exc)
             return False
         if done.returncode != 0:
-            log.info("Кодировщик %s недоступен: %s", encoder, _reason(done.stderr))
+            log.info("Кодировщик %s недоступен: %s", encoder, reason(done.stderr))
         return done.returncode == 0
 
 
-def _reason(stderr: str) -> str:
+def reason(stderr: bytes) -> str:
     """Причину FFmpeg называет первой, дальше идут её последствия."""
-    return stderr.strip()[:500]
+    return stderr.decode("utf-8", "replace").strip()[:500]
 
 
 def find_ffmpeg(bundled: Path | None) -> FfmpegTools | None:

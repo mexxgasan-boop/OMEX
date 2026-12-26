@@ -1,4 +1,4 @@
-"""Открытие базы: проверка целостности, резервная копия перед обновлением схемы, откат при сбое."""
+"""Открытие базы: проверка целостности, резервные копии, откат неудачного обновления схемы."""
 
 from __future__ import annotations
 
@@ -23,7 +23,8 @@ from mexedit.core.errors import StartupError
 log = logging.getLogger("mexedit.db")
 
 MIGRATIONS = Path(__file__).parent / "migrations"
-_BACKUPS_KEPT = 5
+_UPGRADE_COPIES_KEPT = 5
+_DAILY_COPIES_KEPT = 7
 _LOCK_WAIT_S = 10
 
 
@@ -64,7 +65,9 @@ def open_database(path: Path, backups: Path, *, migrations: Path = MIGRATIONS) -
         raise _corrupted(path, str(exc.orig)) from exc
     if backup:
         log.info("Схема базы обновлена, копия прежней: %s", backup)
-        _drop_old_backups(backups)
+        _drop_old_backups(backups, "schema-*", _UPGRADE_COPIES_KEPT)
+    if not is_new:
+        _make_daily_copy(path, backups)
     return Database(engine)
 
 
@@ -122,7 +125,7 @@ def _upgrade(
 
     # Чтение версии уже открыло транзакцию; миграции должны начать свою.
     connection.rollback()
-    backup = None if is_new else _backup(path, backups, str(current))
+    backup = None if is_new else _backup(path, backups, f"schema-{current}")
     try:
         command.upgrade(config, "head")
         connection.commit()
@@ -139,14 +142,33 @@ def _upgrade(
     return backup
 
 
-def _backup(path: Path, backups: Path, revision: str) -> Path:
+def _backup(path: Path, backups: Path, label: str) -> Path:
     backups.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().astimezone().strftime("%Y%m%d-%H%M%S-%f")
-    target = backups / f"mexedit-{stamp}-schema-{revision}.db"
-    # API резервного копирования учитывает ещё не перенесённый журнал WAL, простое копирование файла — нет.
-    with closing(sqlite3.connect(path)) as source, closing(sqlite3.connect(target)) as copy:
-        source.backup(copy)
+    target = backups / f"mexedit-{stamp}-{label}.db"
+    # Недописанная копия не должна выглядеть настоящей.
+    partial = target.with_suffix(".part")
+    try:
+        # API копирования учитывает и журнал WAL, ещё не перенесённый в базу. Обычное копирование файла — нет.
+        with closing(sqlite3.connect(path)) as source, closing(sqlite3.connect(partial)) as copy:
+            source.backup(copy)
+        partial.replace(target)
+    finally:
+        partial.unlink(missing_ok=True)
     return target
+
+
+def _make_daily_copy(path: Path, backups: Path) -> None:
+    """Раз в день, при первом запуске. Целостность базы к этому времени уже проверена."""
+    today = datetime.now().astimezone().strftime("%Y%m%d")
+    if any(backups.glob(f"mexedit-{today}-*-daily.db")):
+        return
+    try:
+        log.info("Ежедневная копия базы: %s", _backup(path, backups, "daily"))
+    except (OSError, sqlite3.Error) as exc:
+        log.warning("Ежедневная копия базы не сделана: %s", exc)
+        return
+    _drop_old_backups(backups, "daily", _DAILY_COPIES_KEPT)
 
 
 def _restore(connection: Connection, backup: Path) -> None:
@@ -159,8 +181,8 @@ def _restore(connection: Connection, backup: Path) -> None:
     log.warning("База восстановлена из копии %s", backup)
 
 
-def _drop_old_backups(backups: Path) -> None:
-    for old in sorted(backups.glob("mexedit-*.db"))[:-_BACKUPS_KEPT]:
+def _drop_old_backups(backups: Path, label: str, keep: int) -> None:
+    for old in sorted(backups.glob(f"mexedit-*-{label}.db"))[:-keep]:
         try:
             old.unlink()
         except OSError as exc:

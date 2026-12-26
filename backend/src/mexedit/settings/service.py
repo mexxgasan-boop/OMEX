@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import threading
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from pydantic import ValidationError
@@ -43,12 +43,16 @@ class SettingsService:
         self._db = db
         self._events = events
         self._lock = threading.Lock()
+        self._listeners: list[Callable[[], None]] = []
         self.defaults = defaults
         self._current = self._load()
 
     @property
     def current(self) -> Settings:
         return self._current
+
+    def on_change(self, listener: Callable[[], None]) -> None:
+        self._listeners.append(listener)
 
     def update(self, patch: Mapping[str, Mapping[str, Any]]) -> Settings:
         """Применяет частичное изменение целиком или не применяет вовсе."""
@@ -86,6 +90,8 @@ class SettingsService:
         if changed:
             log.info("Изменены настройки: %s", ", ".join(changed))
             self._events.publish("settings.changed", updated)
+            for listener in self._listeners:
+                listener()
         return updated
 
     def _load(self) -> Settings:

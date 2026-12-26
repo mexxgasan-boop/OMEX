@@ -16,6 +16,7 @@ from mexedit.core.context import AppContext
 from mexedit.core.control import ControlChannel
 from mexedit.core.errors import StartupError
 from mexedit.core.logs import register_secret, setup_logging
+from mexedit.system.process import tie_tools_to_this_process
 
 log = logging.getLogger("mexedit")
 
@@ -54,6 +55,7 @@ def run(channel: ControlChannel) -> int:
                 details={"path": str(paths.data_dir)},
             ) from exc
         log.info("MEXEDIT backend %s, Python %s, PID %s", __version__, sys.version.split()[0], os.getpid())
+        tie_tools_to_this_process()
         context = AppContext.start(config, paths)
     except StartupError as exc:
         log.critical("Запуск невозможен: %s (%s)", exc.message, exc.code)

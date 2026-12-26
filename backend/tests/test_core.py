@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -21,6 +20,8 @@ from mexedit.system.ffmpeg import FfmpegTools, find_ffmpeg
 from mexedit.system.gpu import GpuInfo, Nvml
 from mexedit.system.hardware import CpuLoad, Hardware, SystemInfo, windows_name
 from mexedit.system.pdh import busiest_engine
+from samples import Samples
+from support import FFMPEG_DIR
 
 # --- Журнал -------------------------------------------------------------------------------------
 
@@ -180,15 +181,10 @@ def test_missing_nvidia_driver_is_not_an_error(monkeypatch):
 # --- FFmpeg и проверка готовности ---------------------------------------------------------------
 
 
-def test_real_ffmpeg_can_encode(caplog):
-    """FFMPEG_DIR — папка со сборкой из поставки. Задана в задании Desktop, в Backend этой сборки нет."""
-    folder = os.environ.get("FFMPEG_DIR")
-    tools = find_ffmpeg(Path(folder) if folder else None)
-    if tools is None and not folder:
-        pytest.skip("FFmpeg не установлен")
-    assert tools
-    if folder:
-        assert tools.ffmpeg.parent == Path(folder)
+def test_real_ffmpeg_can_encode(samples: Samples, caplog):
+    tools = samples.tools
+    if FFMPEG_DIR:
+        assert tools.ffmpeg.parent == FFMPEG_DIR
     assert tools.version()
     assert tools.can_encode("libx264")
     with caplog.at_level(logging.INFO):

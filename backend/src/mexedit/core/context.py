@@ -9,13 +9,18 @@ from mexedit.core.config import AppPaths, LaunchConfig
 from mexedit.core.errors import AppError
 from mexedit.core.events import EventBus
 from mexedit.db.database import Database, open_database
+from mexedit.db.models import JobKind
+from mexedit.jobs.check import RecordingCheck
+from mexedit.jobs.queue import JobQueue
+from mexedit.projects.service import ProjectService
 from mexedit.settings.folders import prepare_folder
 from mexedit.settings.schema import default_settings
 from mexedit.settings.service import SettingsService
 from mexedit.system.checks import SystemChecks
-from mexedit.system.ffmpeg import find_ffmpeg
+from mexedit.system.ffmpeg import FfmpegTools, find_ffmpeg
 from mexedit.system.hardware import Hardware
 from mexedit.system.known_folders import videos_folder
+from mexedit.system.process import stop_tools
 
 log = logging.getLogger("mexedit")
 
@@ -29,6 +34,9 @@ class AppContext:
     settings: SettingsService
     hardware: Hardware
     checks: SystemChecks
+    ffmpeg: FfmpegTools | None
+    jobs: JobQueue
+    projects: ProjectService
 
     @classmethod
     def start(cls, config: LaunchConfig, paths: AppPaths) -> AppContext:
@@ -38,10 +46,15 @@ class AppContext:
         settings = SettingsService(db, defaults, events)
         _create_default_folders(settings)
         hardware = Hardware()
-        checks = SystemChecks(hardware.info(), find_ffmpeg(config.ffmpeg_dir))
-        return cls(config, paths, events, db, settings, hardware, checks)
+        ffmpeg = find_ffmpeg(config.ffmpeg_dir)
+        checks = SystemChecks(hardware.info(), ffmpeg)
+        jobs = JobQueue(db, events, settings, {JobKind.CHECK: RecordingCheck(db, events, ffmpeg)})
+        projects = ProjectService(db, jobs, ffmpeg, paths.covers)
+        return cls(config, paths, events, db, settings, hardware, checks, ffmpeg, jobs, projects)
 
     def close(self) -> None:
+        self.jobs.stop()
+        stop_tools()
         self.hardware.close()
         self.db.close()
 

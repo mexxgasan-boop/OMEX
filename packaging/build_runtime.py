@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import argparse
 import compileall
 import hashlib
 import itertools
@@ -81,8 +82,14 @@ class FfmpegComponent(Component):
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description="Сборка build/runtime")
+    parser.add_argument("--only-ffmpeg", action="store_true", help="этого хватает проверкам backend")
+    arguments = parser.parse_args()
     started = time.monotonic()
     lock = json.loads((ROOT / "packaging" / "runtime.lock.json").read_text(encoding="utf-8"))
+    if arguments.only_ffmpeg:
+        unpack_ffmpeg(lock["ffmpeg"])
+        return
     check_versions(lock["python"])
     shutil.rmtree(RUNTIME, ignore_errors=True)
 
@@ -211,12 +218,18 @@ def project_url(package: Distribution) -> str:
     return str(urls[0]).split(", ", 1)[-1]
 
 
-def build_ffmpeg(component: FfmpegComponent) -> None:
+def unpack_ffmpeg(component: FfmpegComponent) -> Path:
     archive = download(component)
-    folder = archive.stem
-    extract(archive, f"{folder}/bin/", RUNTIME / "ffmpeg", skip=("ffplay",))
+    target = RUNTIME / "ffmpeg"
+    shutil.rmtree(target, ignore_errors=True)
+    extract(archive, f"{archive.stem}/bin/", target, skip=("ffplay",))
+    return archive
+
+
+def build_ffmpeg(component: FfmpegComponent) -> None:
+    archive = unpack_ffmpeg(component)
     with zipfile.ZipFile(archive) as package:
-        gpl = package.read(f"{folder}/LICENSE.txt").decode("utf-8")
+        gpl = package.read(f"{archive.stem}/LICENSE.txt").decode("utf-8")
     notice = FFMPEG_NOTICE.format(**component)
     (RUNTIME / "licenses" / "FFmpeg.txt").write_text(f"{notice}\n{gpl}", encoding="utf-8")
 

@@ -9,7 +9,16 @@ from sqlalchemy import func, select
 
 from mexedit.api.models import Context
 from mexedit.core.schema import OutputModel
-from mexedit.db.models import AnalysisJob, Clip, ClipStatus, ExportJob, JobStatus, Project, SourceVideo
+from mexedit.db.models import (
+    AnalysisJob,
+    Clip,
+    ClipStatus,
+    ExportJob,
+    JobKind,
+    JobStatus,
+    Project,
+    SourceVideo,
+)
 
 router = APIRouter(prefix="/api", tags=["dashboard"])
 
@@ -50,7 +59,9 @@ def dashboard(context: Context) -> Dashboard:
         def count(entity: type, *conditions: object) -> int:
             return session.scalar(select(func.count()).select_from(entity).where(*conditions)) or 0  # type: ignore[arg-type]
 
-        analyzed = select(AnalysisJob.source_video_id).where(AnalysisJob.status == JobStatus.COMPLETED)
+        analyzed = select(AnalysisJob.source_video_id).where(
+            AnalysisJob.kind == JobKind.ANALYSIS, AnalysisJob.status == JobStatus.COMPLETED
+        )
         clips = select(func.count(Clip.id)).where(Clip.project_id == Project.id).scalar_subquery()
         projects = session.execute(
             select(Project.id, Project.name, Project.updated_at, clips)

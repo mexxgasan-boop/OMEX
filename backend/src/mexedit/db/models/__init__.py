@@ -22,6 +22,7 @@ from mexedit.db.models.library import Asset, AssetKind, Template
 from mexedit.db.models.projects import (
     AnalysisJob,
     DetectedEvent,
+    JobKind,
     JobStatus,
     Project,
     SignalKind,
@@ -44,6 +45,7 @@ __all__ = [
     "EventType",
     "ExportJob",
     "ImageOverlay",
+    "JobKind",
     "JobStatus",
     "Project",
     "SignalKind",

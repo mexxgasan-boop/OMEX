@@ -56,9 +56,13 @@ class AppPaths:
         return self.data_dir / "backups"
 
     @property
+    def covers(self) -> Path:
+        return self.data_dir / "covers"
+
+    @property
     def logs(self) -> Path:
         return self.data_dir / "logs"
 
     def create(self) -> None:
-        for folder in (self.data_dir, self.backups, self.logs):
+        for folder in (self.data_dir, self.backups, self.covers, self.logs):
             folder.mkdir(parents=True, exist_ok=True)

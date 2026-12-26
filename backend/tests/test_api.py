@@ -164,7 +164,7 @@ def test_dashboard_counts_real_records(client: TestClient, context):
         project = Project(name="Стрим 25 декабря")
         for minutes, status in ((60, JobStatus.COMPLETED), (30, JobStatus.RUNNING)):
             source = SourceVideo(
-                path=f"/видео/{minutes}.mp4", file_size=1, duration_ms=minutes * 60_000,
+                path=f"/видео/{minutes}.mp4", file_size=1, container="mp4", duration_ms=minutes * 60_000,
                 width=1920, height=1080, fps_num=60, fps_den=1, video_codec="h264",
             )  # fmt: skip
             source.jobs.append(AnalysisJob(status=status))

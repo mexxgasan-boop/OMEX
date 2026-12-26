@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import secrets
 from collections.abc import Iterator
 from pathlib import Path
@@ -11,7 +12,19 @@ from fastapi.testclient import TestClient
 from mexedit.api.app import create_app
 from mexedit.core.config import AppPaths, LaunchConfig
 from mexedit.core.context import AppContext
-from support import ORIGIN, PORT
+from mexedit.system.ffmpeg import find_ffmpeg
+from samples import Samples
+from support import FFMPEG_DIR, ORIGIN, PORT
+
+
+@pytest.fixture(scope="session")
+def samples(tmp_path_factory: pytest.TempPathFactory) -> Samples:
+    tools = find_ffmpeg(FFMPEG_DIR)
+    if tools is None:
+        # На сборочном сервере пропуск выглядел бы как успешная проверка.
+        assert not os.environ.get("CI"), "проверкам нужен FFmpeg: задайте FFMPEG_DIR"
+        pytest.skip("FFmpeg не найден")
+    return Samples(tools, tmp_path_factory.mktemp("Записи 100%"))
 
 
 @pytest.fixture
@@ -28,6 +41,7 @@ def launch(paths: AppPaths, tmp_path: Path) -> LaunchConfig:
         token=secrets.token_urlsafe(32),
         data_dir=paths.data_dir,
         videos_dir=tmp_path / "Видео",
+        ffmpeg_dir=FFMPEG_DIR,
         allowed_origins=(ORIGIN,),
     )
 

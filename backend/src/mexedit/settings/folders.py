@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Literal
 
 from mexedit.core.errors import AppError
+from mexedit.core.paths import absolute_path
 from mexedit.core.schema import OutputModel
 
 log = logging.getLogger("mexedit.storage")
@@ -53,7 +54,9 @@ def inspect_folder(path: Path) -> FolderState:
 
 def prepare_folder(raw: str | Path) -> Path:
     """Проверяет выбранную папку и при необходимости создаёт её. Возвращает нормализованный путь."""
-    path = _normalize(raw)
+    path = absolute_path(raw)
+    if path is None:
+        raise AppError("folder_invalid", "недопустимый путь", details={"path": str(raw).replace("\0", "")})
     details = {"path": str(path)}
     if any(path == root or path.is_relative_to(root) for root in _protected_roots()):
         raise AppError("folder_protected", f"системная папка: {path}", details=details)
@@ -71,16 +74,6 @@ def prepare_folder(raw: str | Path) -> Path:
         raise AppError(
             f"folder_{state.status}", f"папка недоступна ({state.status}): {path}", details=details
         )
-    return path
-
-
-def _normalize(raw: str | Path) -> Path:
-    text = str(raw).strip()
-    if not text or "\0" in text or text.startswith(("\\\\?\\", "\\\\.\\")):
-        raise AppError("folder_invalid", "недопустимый путь", details={"path": text.replace("\0", "")})
-    path = Path(os.path.normpath(text))
-    if not path.is_absolute():
-        raise AppError("folder_invalid", f"нужен полный путь: {text}", details={"path": text})
     return path
 
 

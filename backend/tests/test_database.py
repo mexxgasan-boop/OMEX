@@ -24,6 +24,7 @@ from mexedit.db.models import (
     ClipSegment,
     DetectedEvent,
     EventType,
+    JobKind,
     Project,
     SignalKind,
     SourceVideo,
@@ -53,8 +54,9 @@ def add_source(db: Database, name: str = "Стрим") -> tuple[int, int]:
         project = Project(name=name)
         project.sources.append(
             SourceVideo(
-                path=r"D:\Записи\стрим.mp4", file_size=10, duration_ms=60_000, width=1920, height=1080,
-                fps_num=60, fps_den=1, video_codec="h264", audio_codec="aac", audio_track_count=1,
+                path=r"D:\Записи\стрим.mp4", file_size=10, container="mp4", duration_ms=60_000,
+                width=1920, height=1080, fps_num=60, fps_den=1,
+                video_codec="h264", audio_codec="aac", audio_track_count=1,
             )
         )  # fmt: skip
         session.add(project)
@@ -98,7 +100,36 @@ def test_data_survives_reopening(paths: AppPaths):
     with second.session() as session:
         assert session.get_one(Project, project_id).name == "Вечерний стрим"
     second.close()
-    assert list(paths.backups.iterdir()) == [], "без смены схемы копия не нужна"
+
+
+def test_daily_copy_is_made_once_a_day(paths: AppPaths):
+    first = open_database(paths.database, paths.backups)
+    project_id, _ = add_source(first, "Вечерний стрим")
+    first.close()
+    assert list(paths.backups.iterdir()) == [], "в новой базе копировать было нечего"
+
+    for _ in range(3):
+        open_database(paths.database, paths.backups).close()
+    (copy,) = paths.backups.iterdir()
+    assert copy.name.endswith("-daily.db")
+    with closing(sqlite3.connect(copy)) as raw:
+        assert raw.execute("SELECT id, name FROM projects").fetchall() == [(project_id, "Вечерний стрим")]
+
+    copy.unlink()
+    for day in range(10, 20):
+        (paths.backups / f"mexedit-202001{day}-120000-000000-daily.db").write_bytes(b"old")
+    open_database(paths.database, paths.backups).close()
+    kept = sorted(path.name for path in paths.backups.iterdir())
+    assert len(kept) == 7
+    assert kept[0].startswith("mexedit-20200114"), "удаляются самые старые"
+    assert not kept[-1].startswith("mexedit-2020")
+
+
+def test_failed_daily_copy_does_not_stop_the_launch(paths: AppPaths, tmp_path: Path, caplog):
+    open_database(paths.database, paths.backups).close()
+    (occupied := tmp_path / "занято").write_text("это файл, а не папка", encoding="utf-8")
+    open_database(paths.database, occupied).close()
+    assert "Ежедневная копия базы не сделана" in caplog.text
 
 
 def test_deleting_clip_keeps_the_recording(db: Database):
@@ -241,6 +272,37 @@ def next_migration(tmp_path: Path, body: str) -> Path:
     return migrations
 
 
+def test_database_of_version_0_1_is_upgraded(paths: AppPaths, tmp_path: Path):
+    first_release = tmp_path / "0.1"
+    shutil.copytree(MIGRATIONS, first_release, ignore=shutil.ignore_patterns("__pycache__", "0002_*"))
+    open_database(paths.database, paths.backups, migrations=first_release).close()
+    now = "2026-12-25 12:00:00.000000"
+    rows = {
+        "projects": {"id": 7, "name": "Стрим", "settings": "{}"},
+        "source_videos": {
+            "id": 8, "project_id": 7, "kind": "imported", "path": "/стрим.mp4", "status": "available",
+            "file_size": 1, "duration_ms": 1000, "width": 1920, "height": 1080, "fps_num": 60, "fps_den": 1,
+            "video_codec": "h264", "audio_track_count": 1, "probe": "{}",
+        },
+        "analysis_jobs": {
+            "id": 9, "source_video_id": 8, "status": "completed", "progress": 1, "checkpoint": "{}",
+            "params": "{}",
+        },
+    }  # fmt: skip
+    with closing(sqlite3.connect(paths.database)) as raw, raw:
+        for table, row in rows.items():
+            row |= {"created_at": now, "updated_at": now}
+            marks = ", ".join(f":{name}" for name in row)
+            raw.execute(f"INSERT INTO {table} ({', '.join(row)}) VALUES ({marks})", row)  # noqa: S608
+
+    database = open_database(paths.database, paths.backups)
+    with database.session() as session:
+        source = session.get_one(Project, 7).sources[0]
+        assert (source.id, source.path, source.interrupted, source.damage) == (8, "/стрим.mp4", False, [])
+        assert [(job.id, job.kind) for job in source.jobs] == [(9, JobKind.ANALYSIS)]
+    database.close()
+
+
 def test_upgrade_keeps_data_and_makes_a_backup(paths: AppPaths, tmp_path: Path):
     old = open_database(paths.database, paths.backups)
     project_id, _ = add_source(old, "До обновления")
@@ -254,7 +316,7 @@ def test_upgrade_keeps_data_and_makes_a_backup(paths: AppPaths, tmp_path: Path):
         ]
     new.close()
 
-    (backup,) = paths.backups.iterdir()
+    (backup,) = paths.backups.glob("*-schema-*.db")
     assert f"schema-{HEAD}" in backup.name
     with closing(sqlite3.connect(backup)) as raw:
         assert raw.execute("SELECT id, name FROM projects").fetchall() == [(project_id, "До обновления")]
@@ -288,7 +350,7 @@ def test_only_recent_backups_are_kept(paths: AppPaths, tmp_path: Path):
         (paths.backups / f"mexedit-2020010{index}-000000-000000-schema-0001.db").write_bytes(b"old")
     migrations = next_migration(tmp_path, "    pass")
     open_database(paths.database, paths.backups, migrations=migrations).close()
-    kept = sorted(p.name for p in paths.backups.iterdir())
+    kept = sorted(p.name for p in paths.backups.glob("*-schema-*.db"))
     assert len(kept) == 5
     assert f"schema-{HEAD}" in kept[-1]
     assert not kept[-1].startswith("mexedit-2020")
