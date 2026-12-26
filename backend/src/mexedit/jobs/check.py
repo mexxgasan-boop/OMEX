@@ -15,7 +15,8 @@ from mexedit.db.database import Database
 from mexedit.db.models import SourceVideo
 from mexedit.jobs.task import Task
 from mexedit.media.probe import has_sound
-from mexedit.media.scan import Damage, Scan, reaches
+from mexedit.media.scan import WARM_UP_MS, Damage, Scan, reaches, scan_args
+from mexedit.media.seek import open_at
 from mexedit.system.ffmpeg import FfmpegTools
 
 log = logging.getLogger("mexedit.jobs")
@@ -38,15 +39,18 @@ class RecordingCheck:
             raise AppError("ffmpeg_missing", "в поставке нет FFmpeg")
         with self._db.session() as session:
             source = session.get_one(SourceVideo, task.source_id)
-            path, duration_ms, interrupted = Path(source.path), source.duration_ms, source.interrupted
+            path, container = Path(source.path), source.container
+            duration_ms, interrupted = source.duration_ms, source.interrupted
             sound = has_sound(source.audio_codec)
         _require(path)
 
         start_ms = int(task.checkpoint.get("position_ms", 0))
         found = [Damage.model_validate(item) for item in task.checkpoint.get("damage", [])]
-        scan = Scan(duration_ms, start_ms, found)
+        opening = open_at(path, container, max(0, start_ms - WARM_UP_MS), interrupted=interrupted)
+        scan = Scan(duration_ms, start_ms, found, opening.start_ms)
+        args = scan_args(opening, sound=sound)
         with (
-            task.tool(self._tools.ffmpeg, scan.args(path, sound=sound), stderr=subprocess.STDOUT) as process,
+            task.tool(self._tools.ffmpeg, args, stderr=subprocess.STDOUT) as process,
             io.TextIOWrapper(cast("BinaryIO", process.stdout), "utf-8", "replace") as output,
         ):
             for position_ms in scan.read(output):

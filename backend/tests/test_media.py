@@ -9,10 +9,11 @@ from pathlib import Path
 import pytest
 
 from mexedit.core.errors import AppError
-from mexedit.media.matroska import interrupted_at
+from mexedit.media import flv, matroska
 from mexedit.media.preview import take_cover, window_can_play
 from mexedit.media.probe import _fps, _Stream, has_sound, probe
-from mexedit.media.scan import Damage, Scan, reaches
+from mexedit.media.scan import WARM_UP_MS, Damage, Scan, reaches, scan_args
+from mexedit.media.seek import open_at
 from mexedit.media.source import open_source
 from samples import AAC, H264, Samples
 
@@ -37,7 +38,7 @@ from samples import AAC, H264, Samples
         ),
     ],
 )  # fmt: skip
-def test_reads_every_format(samples: Samples, name, codecs, container, video, audio, playable):
+def test_reads_every_format(samples: Samples, caplog, name, codecs, container, video, audio, playable):
     path = samples.video(name, *codecs)
     info = probe(samples.tools, path)
     assert (info.container, info.video_codec, info.audio_codec) == (container, video, audio)
@@ -45,9 +46,11 @@ def test_reads_every_format(samples: Samples, name, codecs, container, video, au
     assert info.duration_ms == pytest.approx(4000, abs=150)
     assert not info.interrupted
     assert window_can_play(container, video, audio, interrupted=False) is playable
-    cover = take_cover(samples.tools, path, info.duration_ms, seekable=True)
+    with caplog.at_level("INFO"):
+        cover = take_cover(samples.tools, path, info)
     assert cover is not None
     assert cover.startswith(b"\xff\xd8")
+    assert not caplog.messages, "кадр получается с первого раза"
 
 
 def test_recording_without_sound(samples: Samples):
@@ -146,19 +149,25 @@ def test_playlist_cannot_make_ffmpeg_open_other_files(samples: Samples, tmp_path
 # --- Оборванные записи --------------------------------------------------------------------------
 
 
-def test_interrupted_recording_gets_its_real_duration(samples: Samples):
-    whole = samples.video("двадцать секунд.mkv", seconds=20)
-    assert interrupted_at(whole) is None
-    cut = samples.interrupted("obs закрылся.mkv", whole)
+@pytest.mark.parametrize("suffix", ["mkv", "flv", "avi"])
+def test_interrupted_recording_gets_its_real_duration(samples: Samples, suffix: str):
+    whole = samples.video(f"двадцать секунд.{suffix}", seconds=20)
+    assert not probe(samples.tools, whole).interrupted
+    cut = samples.interrupted(f"obs закрылся.{suffix}", whole)
     info = probe(samples.tools, cut)
     assert info.interrupted
     assert 10_000 < info.duration_ms < 17_000
-    assert take_cover(samples.tools, cut, info.duration_ms, seekable=False)
+    assert take_cover(samples.tools, cut, info)
+    result = scan(samples, cut)
+    assert result.damage == [], result.last_error
 
 
-def test_finished_recording_cut_while_copying_is_interrupted_too(samples: Samples, tmp_path: Path):
-    whole = samples.video("двадцать секунд.mkv", seconds=20).read_bytes()
-    cut = tmp_path / "не докопирован.mkv"
+@pytest.mark.parametrize("suffix", ["mkv", "flv"])
+def test_finished_recording_cut_while_copying_is_interrupted_too(
+    samples: Samples, tmp_path: Path, suffix: str
+):
+    whole = samples.video(f"двадцать секунд.{suffix}", seconds=20).read_bytes()
+    cut = tmp_path / f"не докопирован.{suffix}"
     cut.write_bytes(whole[: len(whole) // 2])
     info = probe(samples.tools, cut)
     assert info.interrupted
@@ -169,9 +178,10 @@ def test_finished_recording_cut_while_copying_is_interrupted_too(samples: Sample
     "content", [b"", b"\x1a\x45\xdf\xa3", b"\x1a\x45\xdf\xa3" + b"\x00" * 100, b"\xff" * 100]
 )
 def test_garbage_does_not_break_the_search_for_the_end(tmp_path: Path, content: bytes):
-    path = tmp_path / "мусор.mkv"
+    path = tmp_path / "мусор"
     path.write_bytes(content)
-    assert interrupted_at(path) is None
+    assert matroska.interrupted_at(path) is None
+    assert flv.measure(path) is None
 
 
 # --- Повреждения --------------------------------------------------------------------------------
@@ -180,13 +190,15 @@ def test_garbage_does_not_break_the_search_for_the_end(tmp_path: Path, content: 
 def scan(samples: Samples, path: Path, start_ms: int = 0) -> Scan:
     """Проверка целиком, с тем же итогом, что и в приложении."""
     info = probe(samples.tools, path)
-    result = Scan(info.duration_ms, start_ms)
-    command = [str(samples.tools.ffmpeg), *result.args(path, sound=has_sound(info.audio_codec))]
+    opening = open_at(path, info.container, max(0, start_ms - WARM_UP_MS), interrupted=info.interrupted)
+    result = Scan(info.duration_ms, start_ms, origin_ms=opening.start_ms)
+    command = [str(samples.tools.ffmpeg), *scan_args(opening, sound=has_sound(info.audio_codec))]
     done = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=True)
     list(result.read(done.stdout.decode("utf-8", "replace").splitlines()))
-    last_ms = result.missing_from()
+    last_ms = None if info.interrupted else result.missing_from()
     end_lost = last_ms is not None and not reaches(samples.tools, path, last_ms)
-    assert result.finish(interrupted=False, end_lost=end_lost) == info.duration_ms
+    duration_ms = result.finish(interrupted=info.interrupted, end_lost=end_lost)
+    assert duration_ms == pytest.approx(info.duration_ms, abs=600 if info.interrupted else 0)
     return result
 
 
@@ -203,8 +215,9 @@ def test_damage_is_noticed_in_every_container(samples: Samples, suffix: str):
     assert places[-1].end_ms < 50_000
 
 
-def test_scan_can_start_from_the_middle(samples: Samples):
-    result = scan(samples, samples.video("минута.mp4", seconds=60), start_ms=30_000)
+@pytest.mark.parametrize("suffix", ["mp4", "flv", "ts"])
+def test_scan_can_start_from_the_middle(samples: Samples, suffix: str):
+    result = scan(samples, samples.video(f"минута.{suffix}", seconds=60), start_ms=30_000)
     assert result.position_ms == pytest.approx(60_000, abs=1_000)
     assert result.damage == [], result.last_error
 
@@ -320,14 +333,14 @@ def test_torn_end_of_interrupted_recording_is_not_damage():
 
 
 def test_continued_check_does_not_count_its_own_first_errors():
-    result = Scan(100_000, start_ms=60_000)
+    result = Scan(100_000, start_ms=60_000, origin_ms=58_000)
     lines = output(ERROR, 0.5, ERROR, 1.5, 2, "[null @ 0x1] [error] Application provided invalid dts", 20)
     assert list(result.read(lines)) == [78_000], "первые две секунды повторяют уже проверенное"
     assert result.damage == []
 
 
 def test_continued_check_notices_that_nothing_is_read_any_more():
-    result = Scan(100_000, start_ms=60_000)
+    result = Scan(100_000, start_ms=60_000, origin_ms=58_000)
     assert list(result.read(output(ERROR, ERROR))) == []
     result.finish(interrupted=False)
     assert result.damage == [Damage(start_ms=60_000, end_ms=100_000)]

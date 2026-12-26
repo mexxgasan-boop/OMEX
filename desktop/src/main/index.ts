@@ -109,10 +109,10 @@ async function run(directories: Directories, log: Logger): Promise<void> {
   app.on('window-all-closed', () => app.quit())
 
   let stopped = false
-  app.on('before-quit', (event) => {
+  // Здесь окна уже нет, а вместе с ним закрылись и его соединения: backend не ждёт, пока видео досмотрят.
+  app.on('will-quit', (event) => {
     if (stopped) return
     event.preventDefault()
-    window?.hide()
     void Promise.race([supervisor.stop(), sleep(QUIT_LIMIT_MS)]).finally(() => {
       stopped = true
       log.info('Приложение закрыто')

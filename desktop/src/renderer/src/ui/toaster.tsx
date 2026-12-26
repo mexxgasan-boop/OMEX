@@ -9,14 +9,14 @@ export function Toaster() {
   const { t } = useTranslation()
   const { items, dismiss } = useToasts()
   return (
-    <Toast.Provider duration={8000} label={t('checks.state.error')}>
-      {items.map(({ id, text }) => (
+    <Toast.Provider duration={8000} label={t('common.notification')}>
+      {items.map(({ id, level, text }) => (
         <Toast.Root
           key={id}
           onOpenChange={(open) => !open && dismiss(id)}
           className="flex w-96 animate-fade items-start gap-3 rounded-lg border border-line-strong bg-raised p-3 shadow-xl shadow-canvas"
         >
-          <StateIcon level="error" label={t('checks.state.error')} className="mt-0.5" />
+          <StateIcon level={level} label={t(`checks.state.${level}`)} className="mt-0.5" />
           <Toast.Description className="min-w-0 flex-1 break-words">{text}</Toast.Description>
           <Toast.Close asChild>
             <IconButton icon={X} label={t('common.close')} className="-mt-1 -mr-1" />

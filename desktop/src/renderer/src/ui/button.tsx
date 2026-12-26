@@ -6,6 +6,7 @@ const VARIANTS = {
   primary: 'bg-accent text-white hover:bg-accent-hover',
   secondary: 'border border-line-strong bg-raised text-ink hover:border-faint',
   ghost: 'text-muted hover:bg-raised hover:text-ink',
+  danger: 'border border-critical/50 bg-critical-soft text-ink hover:border-critical',
 }
 
 interface ButtonProps extends ComponentProps<'button'> {

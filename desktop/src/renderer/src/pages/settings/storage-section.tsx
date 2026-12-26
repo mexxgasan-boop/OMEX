@@ -72,6 +72,12 @@ function FolderField({ name, state, onChanged }: FolderFieldProps) {
     >
       {() => (
         <>
+          {state?.cloud && (
+            <p className="flex w-full items-center gap-2 text-xs">
+              <StateIcon level="warning" label={t('checks.state.warning')} />
+              {t('settings.storage.cloud', { cloud: state.cloud })}
+            </p>
+          )}
           {state && <FolderStatus state={state} />}
           <div className="flex gap-2">
             {state?.status === 'missing' ? (

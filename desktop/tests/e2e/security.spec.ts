@@ -11,7 +11,8 @@ async function backendUrl({ page }: MexeditApp): Promise<string> {
   return `http://127.0.0.1:${state.port}`
 }
 
-test('посторонняя программа не получает доступа к backend', async ({ launch }) => {
+test('посторонняя программа не получает доступа к backend', async ({ launch, workspace }) => {
+  workspace.errors = /^(.* Отклонён запрос \/api\/settings: (token|origin)\r?\n){4}$/
   const app = await (await launch()).ready()
   const url = `${await backendUrl(app)}/api/settings`
   const status = async (headers: Record<string, string>) => (await fetch(url, { headers })).status

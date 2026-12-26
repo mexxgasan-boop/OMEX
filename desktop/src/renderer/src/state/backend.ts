@@ -2,7 +2,8 @@ import { create } from 'zustand'
 import type { BackendState, MexeditBridge } from '../../../shared/bridge'
 import { setApiPort } from '../api/client'
 import { openEventStream } from '../api/event-stream'
-import type { SystemMetrics } from '../api/types'
+import type { BackendEvent, SystemMetrics } from '../api/types'
+import { loadProjects, receiveJob, refreshProject } from './projects'
 import { useSettings } from './settings'
 
 interface BackendStore {
@@ -36,26 +37,46 @@ export function followBackend(bridge: MexeditBridge): () => void {
     if (port === null) return
     closeStream = openEventStream(port, {
       onOnline: (online) => useBackend.setState(online ? { online } : { online, metrics: null }),
-      onEvent: (event) => {
-        if (event.type === 'system.metrics') useBackend.setState({ metrics: event.data })
-        else useSettings.getState().receive(event.data)
-      },
+      onEvent: receive,
     })
+    void loadProjects()
     useSettings
       .getState()
       .load()
       .catch((error: unknown) => bridge.log('error', `Настройки не загружены: ${String(error)}`))
   }
 
+  // Пока окно было свёрнуто, файл записи могли перенести или удалить.
+  const recheck = () => {
+    if (useBackend.getState().state.phase === 'ready') void loadProjects()
+  }
+  window.addEventListener('focus', recheck)
   const unsubscribe = bridge.backend.onState(apply)
   void bridge.backend.getState().then((state) => {
     // Если уведомление успело раньше, оно новее ответа.
     if (applied === undefined) apply(state)
   })
   return () => {
+    window.removeEventListener('focus', recheck)
     unsubscribe()
     closeStream?.()
     setApiPort(null)
+  }
+}
+
+function receive(event: BackendEvent): void {
+  switch (event.type) {
+    case 'system.metrics':
+      useBackend.setState({ metrics: event.data })
+      break
+    case 'settings.changed':
+      useSettings.getState().receive(event.data)
+      break
+    case 'job.updated':
+      receiveJob(event.data)
+      break
+    case 'project.changed':
+      void refreshProject(event.data.id)
   }
 }
 

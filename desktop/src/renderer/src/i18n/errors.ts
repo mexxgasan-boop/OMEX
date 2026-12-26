@@ -4,7 +4,7 @@ import type { ApiError } from '../api/client'
 import { ru } from './ru'
 
 type FieldCode = keyof typeof ru.error.field
-type ErrorCode = Exclude<keyof typeof ru.error, 'field' | 'openFolder'>
+type ErrorCode = Exclude<keyof typeof ru.error, 'field' | 'openFolder' | 'showRecording'>
 type FailureCode = keyof typeof ru.failure
 
 /** Набор подстановок зависит от кода, который известен только при выполнении: в типах i18next этого не выразить. */

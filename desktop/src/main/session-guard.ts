@@ -18,8 +18,8 @@ export function isolateChromium(): void {
   app.commandLine.appendSwitch('no-proxy-server')
 }
 
-/** Разрешение нужно только на копирование текста в буфер обмена. */
-const PERMISSIONS = new Set(['clipboard-sanitized-write'])
+/** Окну нужно только копировать текст в буфер обмена и показывать запись на весь экран. */
+const PERMISSIONS = new Set(['clipboard-sanitized-write', 'fullscreen'])
 const LOCAL_SCHEMES = new Set(['app:', 'data:', 'blob:', 'devtools:'])
 
 /**

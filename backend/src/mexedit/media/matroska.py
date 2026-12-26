@@ -1,8 +1,8 @@
-"""Находит конец оборванной записи MKV.
+"""Устройство MKV: данные лежат кластерами, и у каждого записано его время.
 
 Если программа записи закрылась аварийно, в файле нет ни длительности, ни указателя для перемотки, а
 FFmpeg длительность таких файлов не вычисляет. Искать её чтением всего файла долго: он занимает десятки
-гигабайт. Но данные лежат кластерами, и у каждого записано его время, поэтому хватает последнего кластера.
+гигабайт. Поэтому конец записи узнаётся по последнему кластеру, а нужное место — по ближайшему.
 """
 
 from __future__ import annotations
@@ -38,10 +38,35 @@ def interrupted_at(path: Path) -> int | None:
     while position >= 0:
         time = _cluster_time(tail, position + len(_CLUSTER))
         if time is not None:
-            return time * _scale_ns(head) // 1_000_000
+            return time * unit_ns(head) // 1_000_000
         # Те же четыре байта встретились внутри самого видео.
         position = tail.rfind(_CLUSTER, 0, position)
     return None
+
+
+def find_cluster(data: bytes, start: int) -> tuple[int, int] | None:
+    """Место и время ближайшего кластера."""
+    position = data.find(_CLUSTER, start)
+    while position >= 0:
+        time = _cluster_time(data, position + len(_CLUSTER))
+        if time is not None:
+            return position, time
+        position = data.find(_CLUSTER, position + 1)
+    return None
+
+
+def first_cluster(head: bytes) -> tuple[int, int] | None:
+    """Место и время первых данных: перед ними описаны дорожки."""
+    return find_cluster(head, 0) if head.startswith(_HEADER) else None
+
+
+def unit_ns(head: bytes) -> int:
+    """Единица времени файла, обычно миллисекунда."""
+    position = head.find(_TIMESTAMP_SCALE)
+    if position < 0:
+        return 1_000_000
+    size, offset = _size(head, position + len(_TIMESTAMP_SCALE))
+    return int.from_bytes(head[offset : offset + (size or 0)]) or 1_000_000
 
 
 def _is_complete(head: bytes, length: int) -> bool:
@@ -65,15 +90,6 @@ def _cluster_time(data: bytes, offset: int) -> int | None:
     except IndexError:
         return None
     return int.from_bytes(data[offset : offset + size]) if size and size <= 8 else None
-
-
-def _scale_ns(head: bytes) -> int:
-    """Единица времени файла, обычно миллисекунда."""
-    position = head.find(_TIMESTAMP_SCALE)
-    if position < 0:
-        return 1_000_000
-    size, offset = _size(head, position + len(_TIMESTAMP_SCALE))
-    return int.from_bytes(head[offset : offset + (size or 0)]) or 1_000_000
 
 
 def _size(data: bytes, offset: int) -> tuple[int | None, int]:

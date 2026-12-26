@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from mexedit.core.schema import OutputModel
+from mexedit.media.seek import Opening
 from mexedit.media.source import input_options
 from mexedit.system.ffmpeg import FfmpegTools
 from mexedit.system.process import run_tool
@@ -29,8 +30,11 @@ _NEAR_MS = 15_000
 """Сбои ближе друг к другу считаются одним местом."""
 _SETTLE_MS = 1_000
 """Ошибка чтения опережает декодирование на доли секунды, поэтому следующий же кадр ещё не конец сбоя."""
-_WARM_UP_MS = 2_000
-"""Проверка с середины начинается не с начала звукового кадра, и первые ошибки — её собственные."""
+WARM_UP_MS = 2_000
+"""Проверка с середины начинается не с начала звукового кадра, и первые ошибки — её собственные.
+
+Поэтому запись открывают на столько раньше, а ошибки до нужного места не считаются.
+"""
 _LOST_END_MS = 5_000
 """Дорожки одного файла часто расходятся на секунду-другую. Большая нехватка требует объяснения."""
 _LATE_MS = 60_000
@@ -57,38 +61,37 @@ def reaches(tools: FfmpegTools, path: Path, moment_ms: int) -> bool:
     return any(_seconds(time) >= moment for time in times)
 
 
+def scan_args(opening: Opening, *, sound: bool) -> list[str]:
+    """Команда проверки. В ошибках FFmpeg времени нет, поэтому он печатает время каждого кадра."""
+    return [
+        *("-hide_banner", "-v", "level+warning", "-nostats"),
+        # Сколько бы ошибок ни нашлось, нужно дойти до конца.
+        *("-max_error_rate", "1"),
+        # Один поток для ключевых кадров не медленнее нескольких и точнее указывает место ошибки.
+        *("-threads", "1", "-skip_frame", "nokey", *opening.options),
+        # Выводы раздельные: в общем картинка копилась бы в памяти, пока не начнётся звук.
+        *("-map", "0:V:0", *_marks("pipe:1")),
+        # Отметки каждые полсекунды: звуковых кадров в записи миллионы.
+        *(("-map", "0:a:0", "-af", "asetnsamples=24000", *_marks("pipe:2")) if sound else ()),
+    ]
+
+
 @dataclass(slots=True)
 class Scan:
-    """Проверка одной записи: команда для FFmpeg и разбор её вывода.
-
-    В ошибках FFmpeg времени нет. Поэтому он печатает и время каждого проверенного кадра, а место сбоя
-    видно по соседним отметкам.
-    """
+    """Разбор вывода проверки: место сбоя видно по соседним отметкам времени."""
 
     duration_ms: int
     start_ms: int = 0
     """Место, с которого продолжается прерванная проверка."""
     damage: list[Damage] = field(default_factory=list)
+    origin_ms: int = 0
+    """Место, с которого открыта запись: отсюда FFmpeg отсчитывает время."""
     position_ms: int = field(init=False)
     last_error: str = field(default="", init=False)
     _failed_ms: int | None = field(default=None, init=False)
 
     def __post_init__(self) -> None:
         self.position_ms = self.start_ms
-
-    def args(self, path: Path, *, sound: bool) -> list[str]:
-        return [
-            *("-hide_banner", "-v", "level+warning", "-nostats"),
-            # Сколько бы ошибок ни нашлось, нужно дойти до конца.
-            *("-max_error_rate", "1"),
-            # Один поток для ключевых кадров не медленнее нескольких и точнее указывает место ошибки.
-            *("-threads", "1", "-skip_frame", "nokey", "-ss", f"{self._origin_ms / 1000:.3f}"),
-            *input_options(path),
-            # Выводы раздельные: в общем картинка копилась бы в памяти, пока не начнётся звук.
-            *("-map", "0:V:0", *_marks("pipe:1")),
-            # Отметки каждые полсекунды: звуковых кадров в записи миллионы.
-            *(("-map", "0:a:0", "-af", "asetnsamples=24000", *_marks("pipe:2")) if sound else ()),
-        ]
 
     def read(self, lines: Iterable[str]) -> Iterator[int]:
         """Разбирает вывод FFmpeg. Возвращает каждое новое место, до которого дошла проверка."""
@@ -100,7 +103,7 @@ class Scan:
                     self._failed_ms = self.position_ms
             if not (match := _MARK.search(line)):
                 continue
-            moment_ms = self._origin_ms + round(_seconds(match[1]) * 1000)
+            moment_ms = self.origin_ms + round(_seconds(match[1]) * 1000)
             warm = warm or moment_ms >= self.start_ms
             if self.position_ms < moment_ms <= self.duration_ms + _LATE_MS:
                 self.position_ms = moment_ms
@@ -127,10 +130,6 @@ class Scan:
         if self._failed_ms is not None:
             self._report(self.duration_ms)
         return self.duration_ms
-
-    @property
-    def _origin_ms(self) -> int:
-        return max(0, self.start_ms - _WARM_UP_MS)
 
     def _report(self, end_ms: int) -> None:
         start_ms, self._failed_ms = self._failed_ms or 0, None

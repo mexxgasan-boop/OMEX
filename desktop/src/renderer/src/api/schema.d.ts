@@ -394,8 +394,6 @@ export interface components {
         };
         /** Dashboard */
         Dashboard: {
-            /** Active Jobs */
-            active_jobs: number;
             /** Analyzed Ms */
             analyzed_ms: number;
             /** Clips Found */
@@ -404,12 +402,8 @@ export interface components {
             clips_ready: number;
             /** Exports Completed */
             exports_completed: number;
-            /** Projects */
-            projects: number;
             /** Recent Exports */
             recent_exports: components["schemas"]["RecentExport"][];
-            /** Recent Projects */
-            recent_projects: components["schemas"]["RecentProject"][];
         };
         /** ErrorField */
         ErrorField: {
@@ -617,6 +611,8 @@ export interface components {
         /** ProjectView */
         ProjectView: {
             check: components["schemas"]["JobView"] | null;
+            /** Clips */
+            clips: number;
             /**
              * Created At
              * Format: date-time
@@ -643,20 +639,6 @@ export interface components {
             path: string;
             /** Title */
             title: string;
-        };
-        /** RecentProject */
-        RecentProject: {
-            /** Clips */
-            clips: number;
-            /** Id */
-            id: number;
-            /** Name */
-            name: string;
-            /**
-             * Updated At
-             * Format: date-time
-             */
-            updated_at: string;
         };
         /** Recording */
         Recording: {

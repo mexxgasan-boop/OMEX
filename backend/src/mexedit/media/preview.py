@@ -13,7 +13,8 @@ from anyio import to_thread
 from starlette.responses import StreamingResponse
 from starlette.types import Receive, Scope, Send
 
-from mexedit.media.source import input_options
+from mexedit.media.probe import VideoInfo
+from mexedit.media.seek import Opening, open_at
 from mexedit.system.ffmpeg import FfmpegTools, reason
 from mexedit.system.process import run_tool, tool_process
 
@@ -34,14 +35,10 @@ _WINDOW_AUDIO = {"aac", "mp3", "opus", "vorbis", "flac", "pcm_s16le", "pcm_s24le
 _COVER_WIDTH = 480
 _COVER_TIMEOUT_S = 60
 _CHUNK = 64 * 1024
-_PREROLL_S = 10
 
 
 def window_can_play(container: str, video_codec: str, audio_codec: str | None, *, interrupted: bool) -> bool:
-    """Стоит ли отдавать окну сам файл.
-
-    Оборванная запись не подходит: без указателя для каждой перемотки её пришлось бы читать с начала.
-    """
+    """Стоит ли отдавать окну сам файл. Оборванную запись окно перематывать не умеет: в ней нет указателя."""
     return (
         container in MEDIA_TYPES
         and video_codec in _WINDOW_VIDEO
@@ -50,15 +47,16 @@ def window_can_play(container: str, video_codec: str, audio_codec: str | None, *
     )
 
 
-def take_cover(tools: FfmpegTools, path: Path, duration_ms: int, *, seekable: bool) -> bytes | None:
+def take_cover(tools: FfmpegTools, path: Path, info: VideoInfo) -> bytes | None:
     """Кадр для списка записей или None, если ни один кадр не удалось прочитать."""
-    tenth = duration_ms / 10_000
-    # Без указателя перемотка — это чтение с начала, поэтому далеко не уходим.
-    for start in dict.fromkeys((tenth if seekable else min(tenth, 60), 0)):
+    # Первые секунды стрима — обычно заставка, поэтому кадр берётся не с самого начала.
+    for moment_ms in dict.fromkeys((info.duration_ms // 10, 0)):
+        opening = open_at(path, info.container, moment_ms, interrupted=info.interrupted)
+        args = ["-v", "error", "-skip_frame", "nokey", "-noaccurate_seek", *opening.options]
         # Из нескольких ключевых кадров фильтр выбирает самый показательный, а не чёрный экран.
-        args = ["-v", "error", "-skip_frame", "nokey", "-noaccurate_seek", "-ss", f"{start:.3f}"]
-        args += [*input_options(path), "-map", "0:V:0", "-frames:v", "1"]
-        args += ["-vf", f"thumbnail=4,scale={_COVER_WIDTH}:-2", "-q:v", "4", "-f", "mjpeg", "pipe:1"]
+        args += ["-map", "0:V:0", "-vf", f"thumbnail=4,scale={_COVER_WIDTH}:-2", "-frames:v", "1"]
+        # Ключевой кадр часто стоит раньше запрошенного места. Без passthrough FFmpeg его отбросил бы.
+        args += ["-fps_mode", "passthrough", "-q:v", "4", "-f", "mjpeg", "pipe:1"]
         try:
             done = run_tool(tools.ffmpeg, args, timeout=_COVER_TIMEOUT_S)
         except subprocess.TimeoutExpired:
@@ -66,7 +64,7 @@ def take_cover(tools: FfmpegTools, path: Path, duration_ms: int, *, seekable: bo
             continue
         if done.stdout:
             return done.stdout
-        log.info("Кадр с %.0f с не прочитан: %s: %s", start, path, reason(done.stderr))
+        log.info("Кадр с %s мс не прочитан: %s: %s", moment_ms, path, reason(done.stderr))
     return None
 
 
@@ -78,12 +76,12 @@ class LightCopy(StreamingResponse):
 
     media_type = "video/x-matroska"
 
-    def __init__(
-        self, tools: FfmpegTools, path: Path, container: str, start_s: float, *, sound: bool
-    ) -> None:
+    def __init__(self, tools: FfmpegTools, opening: Opening, start_ms: int, *, sound: bool) -> None:
         super().__init__(iter(()), headers={"Accept-Ranges": "none", "Cache-Control": "no-store"})
         self._executable = tools.ffmpeg
-        self._args = [*_open_at(path, container, start_s), *(_LIGHT_SOUND if sound else ()), *_LIGHT_PICTURE]
+        # Запись открыта раньше нужного места: лишнее отбрасывается уже после декодирования.
+        skipped = f"{(start_ms - opening.start_ms) / 1000:.3f}"
+        self._args = [*opening.options, "-ss", skipped, *(_LIGHT_SOUND if sound else ()), *_LIGHT_PICTURE]
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         # Ошибки здесь никто не читает, а заполненный ими канал остановил бы FFmpeg. О повреждениях
@@ -91,13 +89,6 @@ class LightCopy(StreamingResponse):
         with tool_process(self._executable, self._args, stderr=subprocess.DEVNULL) as process:
             self.body_iterator = _chunks(cast("BufferedReader", process.stdout))
             await super().__call__(scope, receive, send)
-
-
-def _open_at(path: Path, container: str, start_s: float) -> list[str]:
-    # В этих контейнерах нет указателя ключевых кадров: FFmpeg попадает между ними и ждёт следующего.
-    # Поэтому начинаем раньше, а лишнее отбрасываем уже после декодирования.
-    preroll = min(start_s, _PREROLL_S) if container in ("ts", "mpg") else 0
-    return ["-ss", f"{start_s - preroll:.3f}", *input_options(path), "-ss", f"{preroll:.3f}"]
 
 
 _LIGHT_SOUND = ("-map", "0:a:0", "-c:a", "aac", "-b:a", "160k", "-ac", "2")

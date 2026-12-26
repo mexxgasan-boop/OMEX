@@ -1,6 +1,5 @@
 import { clsx } from 'clsx'
 import { Check, Info, RotateCcw } from 'lucide-react'
-import { AlertDialog } from 'radix-ui'
 import { useState, type ComponentType, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Navigate, NavLink, useParams } from 'react-router'
@@ -12,6 +11,7 @@ import { Page } from '../../shell/page'
 import { useSettings } from '../../state/settings'
 import { showProblem } from '../../state/toasts'
 import { Button } from '../../ui/button'
+import { Confirm } from '../../ui/dialog'
 import { Message } from '../../ui/message'
 import { AiSection } from './ai-section'
 import { DiagnosticsSection } from './diagnostics-section'
@@ -152,31 +152,15 @@ function ResetSection({ section }: { section: SectionName }) {
   }
 
   return (
-    <AlertDialog.Root>
-      <AlertDialog.Trigger asChild>
-        <Button icon={RotateCcw} variant="ghost">
-          {t('settings.resetSection')}
-        </Button>
-      </AlertDialog.Trigger>
-      <AlertDialog.Portal>
-        <AlertDialog.Overlay className="fixed inset-0 z-40 animate-fade bg-canvas/70" />
-        <AlertDialog.Content className="fixed top-1/2 left-1/2 z-50 w-96 -translate-1/2 animate-fade rounded-xl border border-line-strong bg-panel p-5">
-          <AlertDialog.Title className="font-semibold">{t(`settings.${section}.title`)}</AlertDialog.Title>
-          <AlertDialog.Description className="mt-1 text-muted">
-            {t('settings.resetConfirm')}
-          </AlertDialog.Description>
-          <div className="mt-5 flex justify-end gap-2">
-            <AlertDialog.Cancel asChild>
-              <Button>{t('settings.resetNo')}</Button>
-            </AlertDialog.Cancel>
-            <AlertDialog.Action asChild>
-              <Button variant="primary" onClick={confirm}>
-                {t('settings.resetYes')}
-              </Button>
-            </AlertDialog.Action>
-          </div>
-        </AlertDialog.Content>
-      </AlertDialog.Portal>
-    </AlertDialog.Root>
+    <Confirm
+      title={t(`settings.${section}.title`)}
+      text={t('settings.resetConfirm')}
+      action={t('settings.resetYes')}
+      onConfirm={confirm}
+    >
+      <Button icon={RotateCcw} variant="ghost">
+        {t('settings.resetSection')}
+      </Button>
+    </Confirm>
   )
 }

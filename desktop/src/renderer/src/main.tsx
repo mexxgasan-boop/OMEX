@@ -15,10 +15,6 @@ window.addEventListener('error', ({ error, message }) => {
 window.addEventListener('unhandledrejection', ({ reason }) => {
   mexedit.log('error', reason instanceof Error ? (reason.stack ?? reason.message) : String(reason))
 })
-// Файл, брошенный мимо, браузер попытался бы открыть вместо приложения. Приём файлов — этап 2.
-for (const event of ['dragover', 'drop']) {
-  window.addEventListener(event, (drag) => drag.preventDefault())
-}
 
 const root = document.getElementById('root')
 if (!root) throw new Error('В index.html нет элемента root')

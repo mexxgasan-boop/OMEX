@@ -10,6 +10,8 @@ export interface Workspace {
   root: string
   data: string
   videos: string
+  /** Что должно оказаться в журнале ошибок backend. После обычной работы он пуст. */
+  errors: RegExp
 }
 
 export class MexeditApp extends AppWindow {
@@ -18,6 +20,13 @@ export class MexeditApp extends AppWindow {
   constructor(electron: ElectronApplication, page: Page) {
     super(page)
     this.electron = electron
+  }
+
+  /** Отвечает вместо системного диалога, которым из теста управлять нельзя. Без путей — «Отмена». */
+  answerDialog(...paths: string[]): Promise<void> {
+    return this.electron.evaluate(({ dialog }, chosen) => {
+      dialog.showOpenDialog = () => Promise.resolve({ canceled: chosen.length === 0, filePaths: chosen })
+    }, paths)
   }
 
   /** Закрывает окно, как это делает пользователь, и ждёт завершения приложения. */
@@ -47,7 +56,12 @@ export const environment = ({ data, videos }: Workspace) => ({
 export const test = base.extend<Fixtures>({
   workspace: async ({}, use) => {
     const root = await mkdtemp(join(tmpdir(), 'mexedit '))
-    await use({ root, data: join(root, 'Данные 100% #1'), videos: join(root, 'Видео & клипы') })
+    await use({
+      root,
+      data: join(root, 'Данные 100% #1'),
+      videos: join(root, 'Видео & клипы'),
+      errors: /^$/,
+    })
     // Windows отпускает файлы завершённого процесса не сразу.
     await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
   },
@@ -61,12 +75,14 @@ export const test = base.extend<Fixtures>({
       return new MexeditApp(electron, await electron.firstWindow())
     })
     for (const electron of [...running]) await electron.close()
+    const journal = (name: string) => readFile(join(workspace.data, 'logs', name), 'utf8').catch(() => '')
     if (info.status !== info.expectedStatus) {
       for (const name of ['desktop.log', 'backend.log', 'errors.log']) {
-        const body = await readFile(join(workspace.data, 'logs', name)).catch(() => null)
+        const body = await journal(name)
         if (body) await info.attach(name, { body, contentType: 'text/plain' })
       }
     }
+    expect(await journal('errors.log'), 'журнал ошибок').toMatch(workspace.errors)
   },
 })
 

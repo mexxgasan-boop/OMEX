@@ -183,6 +183,12 @@ describe('папки хранения', () => {
     await waitFor(() => expect(screen.queryByText('Не найдена')).toBeNull())
   })
 
+  it('о папке, которую отправляет в интернет OneDrive, предупреждает', async () => {
+    await open('storage', { 'GET /api/storage': () => folders({ clips_dir: { cloud: 'OneDrive' } }) })
+    const warning = await screen.findByText(/^OneDrive отправляет эту папку в интернет/)
+    expect(warning.parentElement?.textContent).toContain('Готовые клипы')
+  })
+
   it('недоступную папку открыть нельзя', async () => {
     await open('storage', {
       'GET /api/storage': () => folders({ clips_dir: { status: 'drive_missing', free_bytes: null } }),

@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { followBackend, useBackend } from '../../src/renderer/src/state/backend'
+import { useProjects } from '../../src/renderer/src/state/projects'
 import { useSettings } from '../../src/renderer/src/state/settings'
-import { DEFAULTS, fakeApi, fakeBridge, resetStores } from './support'
+import { DEFAULTS, fakeApi, fakeBridge, job, project, resetStores } from './support'
 
 class FakeSocket {
   static opened: FakeSocket[] = []
@@ -118,6 +119,44 @@ describe('связь окна с backend', () => {
     const changed = { ...DEFAULTS, interface: { language: 'en' } }
     FakeSocket.opened[0]?.receive({ type: 'settings.changed', data: changed })
     expect(useSettings.getState().view).toEqual({ values: changed, defaults: DEFAULTS })
+  })
+
+  it('проекты загружаются сами и обновляются событиями', async () => {
+    let name = 'Стрим'
+    const api = fakeApi({
+      'GET /api/projects': () => [project(1, { check: job() })],
+      'GET /api/projects/1': () =>
+        project(1, { name, recording: { damage: [{ start_ms: 0, end_ms: 1000 }] } }),
+    })
+    const { bridge, announce } = fakeBridge()
+    unfollow = followBackend(bridge)
+    announce(ready(5000))
+    const first = () => useProjects.getState().items?.[0]
+    await vi.waitFor(() => expect(first()?.check?.status).toBe('queued'))
+
+    const [socket] = FakeSocket.opened
+    socket?.receive({ type: 'job.updated', data: job({ status: 'running', progress: 0.5, eta_seconds: 20 }) })
+    expect(first()?.check).toMatchObject({ status: 'running', progress: 0.5 })
+
+    name = 'Стрим в пятницу'
+    socket?.receive({ type: 'project.changed', data: { id: 1 } })
+    await vi.waitFor(() => expect(first()).toMatchObject({ name, recording: { damage: [{ end_ms: 1000 }] } }))
+    expect(api.sent('GET /api/projects')).toHaveLength(1)
+  })
+
+  it('при возвращении в окно заново смотрит, на месте ли файлы записей', async () => {
+    let missing = false
+    fakeApi({ 'GET /api/projects': () => [project(1, { recording: { missing } })] })
+    const { bridge, announce } = fakeBridge()
+    unfollow = followBackend(bridge)
+    window.dispatchEvent(new Event('focus'))
+    announce(ready(5000))
+    const first = () => useProjects.getState().items?.[0]
+    await vi.waitFor(() => expect(first()?.recording.missing).toBe(false))
+
+    missing = true
+    window.dispatchEvent(new Event('focus'))
+    await vi.waitFor(() => expect(first()?.recording.missing).toBe(true))
   })
 
   it('если настройки не загрузились, причина попадает в журнал', async () => {

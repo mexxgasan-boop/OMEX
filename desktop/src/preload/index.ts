@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
+import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron'
 import { CHANNELS, type BackendState, type MexeditBridge } from '../shared/bridge'
 
 const bridge: MexeditBridge = {
@@ -13,6 +13,9 @@ const bridge: MexeditBridge = {
   },
   pickFolder: (options) => ipcRenderer.invoke(CHANNELS.pickFolder, options) as Promise<string | null>,
   openFolder: (target) => ipcRenderer.invoke(CHANNELS.openFolder, target) as Promise<boolean>,
+  pickRecordings: (options) => ipcRenderer.invoke(CHANNELS.pickRecordings, options) as Promise<string[]>,
+  pathOf: (file) => webUtils.getPathForFile(file),
+  showRecording: (projectId) => ipcRenderer.invoke(CHANNELS.showRecording, projectId) as Promise<boolean>,
   log: (level, message) => ipcRenderer.send(CHANNELS.log, level, message),
 }
 

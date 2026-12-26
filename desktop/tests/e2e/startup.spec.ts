@@ -26,6 +26,7 @@ test('первый запуск: создаёт папки, проверяет �
 })
 
 test('повреждённая база: понятное объяснение и запуск после исправления', async ({ launch, workspace }) => {
+  workspace.errors = /^.* Запуск невозможен: .* \(database_corrupted\)\r?\n$/
   await mkdir(workspace.data)
   const database = join(workspace.data, 'mexedit.db')
   await writeFile(database, 'это не база данных, '.repeat(500))

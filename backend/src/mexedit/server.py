@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import socket
@@ -21,6 +22,17 @@ from mexedit.system.process import tie_tools_to_this_process
 log = logging.getLogger("mexedit")
 
 EXIT_OK, EXIT_FATAL = 0, 3
+
+
+class _Abandoned(logging.Filter):
+    """Запрос, который не успел закончиться до завершения, — не ошибка: ответа уже никто не ждёт."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        cancelled = record.exc_info and isinstance(record.exc_info[1], asyncio.CancelledError)
+        if cancelled or str(record.msg).startswith("Cancel %s running task(s)"):
+            record.levelno, record.levelname = logging.INFO, logging.getLevelName(logging.INFO)
+            record.exc_info = None
+        return True
 
 
 class _Server(uvicorn.Server):
@@ -55,6 +67,7 @@ def run(channel: ControlChannel) -> int:
                 details={"path": str(paths.data_dir)},
             ) from exc
         log.info("MEXEDIT backend %s, Python %s, PID %s", __version__, sys.version.split()[0], os.getpid())
+        logging.getLogger("uvicorn.error").addFilter(_Abandoned())
         tie_tools_to_this_process()
         context = AppContext.start(config, paths)
     except StartupError as exc:

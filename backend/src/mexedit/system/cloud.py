@@ -14,7 +14,8 @@ if sys.platform == "win32":
 
     # Объявления из cfapi.h.
     _PROVIDER = 2
-    _NOT_UNDER_SYNC_ROOT = 0x80070186
+    _ORDINARY = (0x80070186, 0x80070001)
+    """Обычная папка и папка на диске, где облачных не бывает: он в другой файловой системе или съёмный."""
 
     class _ProviderInfo(ctypes.Structure):
         _fields_ = (
@@ -38,7 +39,7 @@ if sys.platform == "win32":
             return None
         if result == 0:
             return info.name or "?"
-        if result & 0xFFFFFFFF != _NOT_UNDER_SYNC_ROOT:
+        if result & 0xFFFFFFFF not in _ORDINARY:
             log.info("Не удалось узнать, облачная ли папка %s: 0x%08X", folder, result & 0xFFFFFFFF)
         return None
 

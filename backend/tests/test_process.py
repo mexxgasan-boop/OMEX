@@ -184,19 +184,29 @@ CLOSE_FRAME = b"\x88\x82\x00\x00\x00\x00\x03\xe9"
 
 
 def open_events(backend: Backend) -> socket.socket:
-    stream = socket.create_connection(("127.0.0.1", backend.port), timeout=30)
-    lines = (
-        "GET /api/events HTTP/1.1",
-        f"Host: 127.0.0.1:{backend.port}",
-        f"Authorization: Bearer {backend.token}",
-        f"Origin: {ORIGIN}",
+    stream = open_stream(
+        backend,
+        "/api/events",
         "Connection: Upgrade",
         "Upgrade: websocket",
         "Sec-WebSocket-Version: 13",
         "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==",
     )
-    stream.sendall("\r\n".join([*lines, "", ""]).encode())
     assert stream.recv(4096).startswith(b"HTTP/1.1 101")
+    return stream
+
+
+def open_stream(backend: Backend, path: str, *headers: str) -> socket.socket:
+    """Соединение с уже отправленным запросом. Читать ответ или нет, решает проверка."""
+    stream = socket.create_connection(("127.0.0.1", backend.port), timeout=30)
+    lines = (
+        f"GET {path} HTTP/1.1",
+        f"Host: 127.0.0.1:{backend.port}",
+        f"Authorization: Bearer {backend.token}",
+        f"Origin: {ORIGIN}",
+        *headers,
+    )
+    stream.sendall("\r\n".join([*lines, "", ""]).encode())
     return stream
 
 
@@ -296,6 +306,22 @@ def test_interrupted_check_continues_after_restart(launch_backend, samples: Samp
     assert project["recording"]["damage"] == []
     assert "Продолжаются прерванные задачи: [1]" in second.logs()
     errors = second.data_dir / "logs" / "errors.log"
+    assert not errors.exists(), errors.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("content", ["video", "preview"])
+def test_unwatched_recording_does_not_hold_the_process(launch_backend, samples: Samples, content: str):
+    """Окно открыло запись и дальше не читает: так бывает на паузе."""
+    backend, _ = start_check(launch_backend, samples)
+    with open_stream(backend, f"/api/projects/1/{content}") as viewer:
+        assert viewer.recv(12) in (b"HTTP/1.1 200", b"HTTP/1.1 206")
+        time.sleep(0.5)
+        started = time.monotonic()
+        backend.write(b'{"cmd": "shutdown"}')
+        assert backend.process.wait(START_LIMIT_S) == 0
+        assert time.monotonic() - started < 10
+    assert "Cancel 1 running task(s)" in backend.logs()
+    errors = backend.data_dir / "logs" / "errors.log"
     assert not errors.exists(), errors.read_text(encoding="utf-8")
 
 

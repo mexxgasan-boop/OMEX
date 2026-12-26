@@ -34,6 +34,25 @@ export function createFormat(language: string) {
           })
     },
 
+    /** Время внутри записи: 1:02:03 или 2:03. */
+    time(ms: number): string {
+      const total = Math.floor(ms / 1000)
+      const [hours, minutes, seconds] = [Math.floor(total / 3600), Math.floor(total / 60) % 60, total % 60]
+      const two = (value: number) => String(value).padStart(2, '0')
+      return hours ? `${hours}:${two(minutes)}:${two(seconds)}` : `${minutes}:${two(seconds)}`
+    },
+
+    /** Сколько ещё ждать. Оценка приблизительная, поэтому и число округляется. */
+    wait(seconds: number): string {
+      const unit = seconds < 55 ? 'second' : seconds < 3300 ? 'minute' : 'hour'
+      const rounded = {
+        second: Math.max(5, Math.ceil(seconds / 5) * 5),
+        minute: Math.round(seconds / 60),
+        hour: Math.round(seconds / 360) / 10,
+      }[unit]
+      return number(rounded, { style: 'unit', unit, unitDisplay: 'short' })
+    },
+
     date(iso: string): string {
       return new Intl.DateTimeFormat(language, { dateStyle: 'medium', timeStyle: 'short' }).format(
         new Date(iso),

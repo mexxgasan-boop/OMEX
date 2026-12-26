@@ -26,17 +26,27 @@ export function setApiPort(port: number | null): void {
   client = port === null ? null : createClient<paths>({ baseUrl: `http://127.0.0.1:${port}` })
 }
 
+/** Адрес картинки или видео для <img> и <video>. */
+export const projectUrl = (port: number, projectId: number, content: string) =>
+  `http://127.0.0.1:${port}/api/projects/${projectId}/${content}`
+
+interface Answer<T> {
+  data?: T
+  error?: unknown
+  response: Response
+}
+
 /** Выполняет запрос и возвращает данные; любой неуспех превращает в ApiError. */
-export async function api<T>(call: (client: Api) => Promise<{ data?: T; error?: unknown }>): Promise<T> {
+export async function api<T>(call: (client: Api) => Promise<Answer<T>>): Promise<T> {
   if (!client) throw offline('backend не запущен')
-  let result: { data?: T; error?: unknown }
+  let answer: Answer<T>
   try {
-    result = await call(client)
+    answer = await call(client)
   } catch (error) {
     throw offline(String(error))
   }
-  if (result.data !== undefined) return result.data
-  throw isErrorBody(result.error) ? new ApiError(result.error.error) : offline('непонятный ответ backend')
+  if (answer.response.ok) return answer.data as T
+  throw isErrorBody(answer.error) ? new ApiError(answer.error.error) : offline('непонятный ответ backend')
 }
 
 function offline(message: string): ApiError {

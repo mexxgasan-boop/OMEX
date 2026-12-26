@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 import subprocess
 from pathlib import Path
 
@@ -52,13 +53,21 @@ class Samples:
         return path
 
     def interrupted(self, name: str, source: Path) -> Path:
-        """Так выглядит MKV, если программа записи закрылась аварийно: нет ни длительности, ни указателя."""
+        """Так выглядит запись, если программа закрылась аварийно: нет ни длительности, ни указателя."""
         path = self.folder / name
-        with path.open("wb") as file:
+        if path.suffix == ".avi":
+            data = bytearray(source.read_bytes())
+            # Число кадров вписывается в начало файла последним: в общий заголовок и в каждую дорожку.
+            for header in re.finditer(b"avih|strh", data[:8000]):
+                place = header.end() + (20 if header[0] == b"avih" else 36)
+                data[place : place + 4] = bytes(4)
+        else:
+            # В канал нельзя вернуться и дописать начало файла.
+            container = ("matroska", "-live", "1") if path.suffix == ".mkv" else ("flv",)
             command = [str(self.tools.ffmpeg), "-v", "error", "-nostdin", "-i", str(source), "-c", "copy"]
-            command += ["-f", "matroska", "-live", "1", "pipe:1"]
-            subprocess.run(command, stdout=file, check=True)
-        data = path.read_bytes()
+            data = subprocess.run(
+                [*command, "-f", *container, "pipe:1"], capture_output=True, check=True
+            ).stdout
         path.write_bytes(data[: len(data) * 3 // 4])
         return path
 

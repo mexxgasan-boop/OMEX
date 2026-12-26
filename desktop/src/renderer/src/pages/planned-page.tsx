@@ -1,14 +1,14 @@
 import { clsx } from 'clsx'
 import { Check } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { CURRENT_STAGE, type SectionId, type Stage } from '../features'
+import { CURRENT_STAGE, type PlannedSectionId, type Stage } from '../features'
 import { Page } from '../shell/page'
 import { StageBadge } from '../ui/stage-badge'
 
 const STAGES: readonly Stage[] = [1, 2, 3, 4, 5, 6, 7, 8, 9]
 
 interface PlannedPageProps {
-  section: Exclude<SectionId, 'home' | 'settings'>
+  section: PlannedSectionId
   stage: Stage
 }
 
@@ -45,7 +45,7 @@ export function PlannedPage({ section, stage }: PlannedPageProps) {
                 number === stage ? 'border-accent-hover bg-accent-soft' : 'border-line bg-panel',
               )}
             >
-              <span className="w-3 text-center font-semibold text-faint">
+              <span className="w-3.5 text-center font-semibold text-faint">
                 {number < CURRENT_STAGE ? <Check className="size-3.5 text-good" aria-hidden /> : number}
               </span>
               <span className="min-w-0 flex-1">{t(`planned.stageName.${number}`)}</span>

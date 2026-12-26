@@ -16,6 +16,7 @@ from mexedit.api.models import Context
 from mexedit.core.errors import AppError
 from mexedit.media.preview import MEDIA_TYPES, LightCopy
 from mexedit.media.probe import has_sound
+from mexedit.media.seek import open_at
 from mexedit.projects.schema import AddedProject, ProjectView, RelocatedProject
 from mexedit.projects.service import NAME_LENGTH
 
@@ -88,4 +89,6 @@ def preview(project_id: int, context: Context, start: Annotated[float, Query(ge=
         raise AppError("ffmpeg_missing", "в поставке нет FFmpeg", status=503)
     recording = context.projects.recording(project_id)
     sound = bool(recording.audio_tracks) and has_sound(recording.audio_tracks[0].codec)
-    return LightCopy(context.ffmpeg, Path(recording.path), recording.container, start, sound=sound)
+    start_ms = round(start * 1000)
+    opening = open_at(Path(recording.path), recording.container, start_ms, interrupted=recording.interrupted)
+    return LightCopy(context.ffmpeg, opening, start_ms, sound=sound)

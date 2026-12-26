@@ -1,8 +1,17 @@
 import { vi } from 'vitest'
 import type { BackendState, MexeditBridge } from '../../src/shared/bridge'
 import { setApiPort } from '../../src/renderer/src/api/client'
-import type { ErrorInfo, Settings, SettingsView } from '../../src/renderer/src/api/types'
+import type {
+  ErrorInfo,
+  Job,
+  Project,
+  Recording,
+  Settings,
+  SettingsView,
+} from '../../src/renderer/src/api/types'
 import { useBackend } from '../../src/renderer/src/state/backend'
+import { useImports } from '../../src/renderer/src/state/imports'
+import { loadProjects, useProjects } from '../../src/renderer/src/state/projects'
 import { useSettings } from '../../src/renderer/src/state/settings'
 import { useToasts } from '../../src/renderer/src/state/toasts'
 
@@ -61,6 +70,53 @@ export const DEFAULTS: Settings = {
   },
 }
 
+/** Проверка записи на повреждения. По умолчанию — только что поставленная в очередь. */
+export const job = (change: Partial<Job> = {}): Job => ({
+  id: 1,
+  project_id: 1,
+  kind: 'check',
+  status: 'queued',
+  progress: 0,
+  eta_seconds: null,
+  error_code: null,
+  finished_at: null,
+  ...change,
+})
+
+/** Проект с двухчасовой записью, у которой всё в порядке. */
+export function project(
+  id = 1,
+  { recording, ...change }: Partial<Omit<Project, 'recording'>> & { recording?: Partial<Recording> } = {},
+): Project {
+  return {
+    id,
+    name: `Стрим ${id}`,
+    created_at: '2026-12-20T18:30:00Z',
+    last_opened_at: null,
+    check: job({ id, project_id: id, status: 'completed', progress: 1 }),
+    clips: 0,
+    ...change,
+    recording: {
+      path: `D:\\Записи\\Стрим ${id}.mkv`,
+      file_name: `Стрим ${id}.mkv`,
+      file_size: 5.7 * 1024 ** 3,
+      missing: false,
+      container: 'mkv',
+      duration_ms: 7_200_000,
+      width: 1920,
+      height: 1080,
+      fps: 60,
+      video_codec: 'h264',
+      audio_tracks: [{ codec: 'aac', channels: 2, title: null, language: null }],
+      bit_rate: 6_000_000,
+      interrupted: false,
+      damage: [],
+      playable: true,
+      ...recording,
+    },
+  }
+}
+
 type Answer = (body: unknown) => unknown
 
 /** Ответ с ошибкой в том виде, в каком её отдаёт backend. */
@@ -80,6 +136,7 @@ export function fakeApi(answers: Record<string, Answer> = {}) {
   const view = (): SettingsView => ({ values, defaults: DEFAULTS })
   const requests: { route: string; body: unknown }[] = []
   const routes: Record<string, Answer> = {
+    'GET /api/projects': () => [],
     'GET /api/settings': view,
     'PATCH /api/settings': (body) => {
       const next = structuredClone(values) as unknown as Record<string, Record<string, unknown>>
@@ -108,14 +165,13 @@ export function fakeApi(answers: Record<string, Answer> = {}) {
     const answer = routes[route]
     if (!answer) throw new TypeError('Failed to fetch')
     const result = await answer(body)
-    return result instanceof Refusal
-      ? Response.json({ error: result.info }, { status: 422 })
-      : Response.json(result)
+    if (result instanceof Refusal) return Response.json({ error: result.info }, { status: 422 })
+    return result === undefined ? new Response(null, { status: 204 }) : Response.json(result)
   })
   return { requests, sent: (route: string) => requests.filter((item) => item.route === route) }
 }
 
-/** Окно подключено к работающему backend, настройки загружены. */
+/** Окно подключено к работающему backend, настройки и проекты загружены. */
 export async function connect(): Promise<void> {
   setApiPort(PORT)
   useBackend.setState({
@@ -123,14 +179,17 @@ export async function connect(): Promise<void> {
     online: true,
     metrics: { cpu_percent: 12, gpu_percent: null, memory_percent: 40 },
   })
-  await useSettings.getState().load()
+  await Promise.all([useSettings.getState().load(), loadProjects()])
 }
 
 export function resetStores(): void {
   setApiPort(null)
   useBackend.setState({ state: { phase: 'starting' }, online: false, metrics: null })
   useSettings.setState({ view: null, saves: 0 })
+  useProjects.setState({ items: null, error: null, jobs: new Map() })
+  useImports.setState({ items: [] })
   useToasts.setState({ items: [] })
+  localStorage.clear()
 }
 
 /** Мост к главному процессу. Возвращает и способ сообщить окну о новом состоянии backend. */
@@ -147,6 +206,9 @@ export function fakeBridge(initial: BackendState = { phase: 'starting' }) {
     },
     pickFolder: vi.fn<MexeditBridge['pickFolder']>(() => Promise.resolve(null)),
     openFolder: vi.fn<MexeditBridge['openFolder']>(() => Promise.resolve(true)),
+    pickRecordings: vi.fn<MexeditBridge['pickRecordings']>(() => Promise.resolve([])),
+    pathOf: vi.fn<MexeditBridge['pathOf']>(({ name }) => `D:\\Записи\\${name}`),
+    showRecording: vi.fn<MexeditBridge['showRecording']>(() => Promise.resolve(true)),
     log: vi.fn<MexeditBridge['log']>(),
   }
   vi.stubGlobal('mexedit', bridge)

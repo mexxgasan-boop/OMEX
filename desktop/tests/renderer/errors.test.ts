@@ -44,7 +44,7 @@ const CHECK_CODES: Record<Check['id'], string[]> = {
   gpu: ['nvidia', 'not_nvidia', 'none'],
   ffmpeg: ['ok', 'missing', 'broken'],
   nvenc: ['ok', 'unavailable'],
-  storage: ['ok', 'low_space', 'missing', 'drive_missing', 'not_a_folder', 'not_writable'],
+  storage: ['ok', 'low_space', 'missing', 'drive_missing', 'not_a_folder', 'not_writable', 'cloud'],
 }
 const FOLDER_PROBLEMS: Exclude<FolderState['status'], 'ready'>[] = [
   'missing',
@@ -63,6 +63,17 @@ describe('у каждого кода backend есть текст', () => {
   it('выбор папки', () => {
     for (const code of ['invalid', 'protected', ...FOLDER_PROBLEMS]) {
       expect(ru.error).toHaveProperty(`folder_${code}`)
+    }
+  })
+
+  it('добавление записи и проекты', () => {
+    for (const code of [
+      ...['file_invalid', 'file_not_found', 'file_is_folder', 'file_empty', 'file_online_only', 'file_busy'],
+      ...['file_access_denied', 'video_timeout', 'video_no_picture', 'video_undecodable', 'video_unfinished'],
+      ...['video_format_unsupported', 'video_unreadable', 'ffmpeg_missing', 'source_missing'],
+      ...['source_mismatch', 'project_not_found', 'job_not_found'],
+    ]) {
+      expect(ru.error).toHaveProperty(code)
     }
   })
 

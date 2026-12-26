@@ -1,13 +1,6 @@
 import { mkdir, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
-import { expect, test, type MexeditApp } from './app'
-
-/** Вместо системного диалога, которым из теста управлять нельзя. */
-const answerDialog = (app: MexeditApp, path: string | null) =>
-  app.electron.evaluate(({ dialog }, chosen) => {
-    dialog.showOpenDialog = () =>
-      Promise.resolve({ canceled: chosen === null, filePaths: chosen === null ? [] : [chosen] })
-  }, path)
+import { expect, test } from './app'
 
 test('настройки каждого вида переживают перезапуск', async ({ launch }) => {
   const app = await (await launch()).ready()
@@ -22,8 +15,11 @@ test('настройки каждого вида переживают перез
   await expect(saved).toBeVisible()
 
   await app.open('Настройки', 'AI-анализ')
-  await page.getByRole('combobox', { name: 'Модель' }).click()
+  const model = page.getByRole('combobox', { name: 'Модель' })
+  await model.click()
   await page.getByRole('option', { name: 'medium' }).click()
+  // Закрывшийся список возвращает фокус себе чуть позже, чем страница становится доступна.
+  await expect(model).toBeFocused()
   await page.getByRole('slider', { name: 'Минимальный Clip Score' }).press('End')
   const weights = page.getByRole('region', { name: 'Веса сигналов' })
   await weights.getByRole('slider', { name: 'Смех' }).press('Home')
@@ -64,15 +60,15 @@ test('папка выбирается диалогом, проверяется �
   await app.open('Настройки', 'Сохранение')
   const change = page.getByRole('button', { name: 'Изменить: Готовые клипы' })
 
-  await answerDialog(app, null)
+  await app.answerDialog()
   await change.click()
   await expect(page.getByText(join(workspace.videos, 'MEXEDIT', 'Clips'))).toBeVisible()
 
-  await answerDialog(app, process.platform === 'win32' ? 'C:\\Windows' : '/etc')
+  await app.answerDialog(process.platform === 'win32' ? 'C:\\Windows' : '/etc')
   await change.click()
   await expect(page.getByRole('alert')).toContainText('Системную папку использовать нельзя')
 
-  await answerDialog(app, chosen)
+  await app.answerDialog(chosen)
   await change.click()
   await expect(page.getByText(chosen)).toBeVisible()
   await expect(page.getByRole('alert')).toHaveCount(0)

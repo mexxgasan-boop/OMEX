@@ -1,54 +1,23 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react'
-import userEvent from '@testing-library/user-event'
 import i18n from 'i18next'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { BackendState } from '../../src/shared/bridge'
-import type { Check, Dashboard } from '../../src/renderer/src/api/types'
-import { App } from '../../src/renderer/src/app'
+import type { Dashboard } from '../../src/renderer/src/api/types'
 import { SECTIONS } from '../../src/renderer/src/features'
 import { ErrorBoundary } from '../../src/renderer/src/shell/error-boundary'
 import { useBackend } from '../../src/renderer/src/state/backend'
-import { connect, fakeApi, fakeBridge, Refusal, resetStores } from './support'
-
-const EMPTY: Dashboard = {
-  projects: 0,
-  clips_found: 0,
-  clips_ready: 0,
-  exports_completed: 0,
-  analyzed_ms: 0,
-  active_jobs: 0,
-  recent_projects: [],
-  recent_exports: [],
-}
-const check = (id: Check['id'], status: Check['status'], code: string, details: Check['details'] = {}) =>
-  ({ id, status, code, details }) satisfies Check
-const GOOD = [
-  check('memory', 'ok', 'ok', { bytes: 16 * 1024 ** 3 }),
-  check('nvenc', 'ok', 'ok'),
-  check('storage', 'ok', 'ok', { free_bytes: 57 * 1024 ** 3 }),
-]
+import { check, EMPTY, openApp } from './open-app'
+import { fakeBridge, job, project, Refusal, resetStores } from './support'
 
 let bridge: ReturnType<typeof fakeBridge>['bridge']
 
 beforeEach(() => {
   resetStores()
-  window.location.hash = '#/'
   bridge = fakeBridge().bridge
 })
 afterEach(() => i18n.changeLanguage('ru'))
 
-async function open(answers: Parameters<typeof fakeApi>[0] = {}) {
-  const api = fakeApi({
-    'GET /api/dashboard': () => EMPTY,
-    'GET /api/system/checks': () => GOOD,
-    'GET /api/storage': () => ({}),
-    ...answers,
-  })
-  await connect()
-  render(<App />)
-  return { api, user: userEvent.setup() }
-}
-
+const open = (answers: Parameters<typeof openApp>[1] = {}) => openApp('/', answers)
 const setState = (state: BackendState) => act(() => useBackend.setState({ state }))
 const navigation = () => within(screen.getByRole('navigation', { name: 'Разделы приложения' }))
 const main = () => within(screen.getByRole('main'))
@@ -87,28 +56,48 @@ describe('главная', () => {
   it('будущие действия не выглядят кнопками', async () => {
     await open()
     const start = within(screen.getByRole('region', { name: 'Начать работу' }))
-    expect(start.getAllByRole('article')).toHaveLength(3)
-    expect(start.getAllByText(/^В разработке · этап \d$/)).toHaveLength(3)
-    expect(start.queryAllByRole('button')).toEqual([])
+    expect(start.getAllByRole('button')).toEqual([start.getByRole('button', { name: /^Загрузить запись/ })])
     expect(start.queryAllByRole('link')).toEqual([])
+    const planned = start.getAllByRole('article')
+    expect(planned).toHaveLength(2)
+    for (const card of planned) expect(card.textContent).toMatch(/В разработке · этап \d/)
   })
 
-  it('показывает сводку из базы', async () => {
-    await open({
-      'GET /api/dashboard': (): Dashboard => ({
-        ...EMPTY,
-        clips_found: 1234,
-        analyzed_ms: 5_400_000,
-        active_jobs: 2,
-        recent_projects: [{ id: 1, name: 'Стрим в пятницу', updated_at: '2026-12-20T18:30:00Z', clips: 3 }],
-      }),
+  it('кнопка «Загрузить запись» открывает выбор файлов и ведёт к очереди', async () => {
+    const { user } = await open({ 'POST /api/projects': () => ({ project: project(), created: true }) })
+    const upload = screen.getByRole('button', { name: /^Загрузить запись/ })
+    await user.click(upload)
+    expect(main().getByRole('heading', { level: 1 }).textContent, 'выбор отменён').toBe('Главная')
+
+    bridge.pickRecordings.mockResolvedValue(['D:\\Записи\\Стрим 1.mkv'])
+    await user.click(upload)
+    await waitFor(() => expect(main().getByRole('heading', { level: 1 }).textContent).toBe('Загрузить стрим'))
+    expect(await main().findByRole('link', { name: 'Стрим 1' })).toBeTruthy()
+  })
+
+  it('показывает сводку из базы, последние проекты и активные задачи', async () => {
+    const { user } = await open({
+      'GET /api/dashboard': (): Dashboard => ({ ...EMPTY, clips_found: 1234, analyzed_ms: 5_400_000 }),
+      'GET /api/projects': () => [
+        project(1, { clips: 3 }),
+        project(2, { check: job({ id: 2, project_id: 2, status: 'running', progress: 0.4 }) }),
+        // Пропавший файл проверить нельзя: его задача ждёт, пока он найдётся.
+        project(3, { check: job({ id: 3, project_id: 3 }), recording: { missing: true } }),
+      ],
     })
     const stats = within(screen.getByRole('region', { name: 'Статистика' }))
     await waitFor(() => expect(stats.getByText(/^1\s234$/)).toBeTruthy())
     expect(stats.getByText(/^1,5\sч$/)).toBeTruthy()
-    expect(screen.getByText('Выполняются 2 задачи')).toBeTruthy()
-    const project = screen.getByText('Стрим в пятницу').closest('li')
-    expect(project?.textContent).toMatch(/3 клипа · 20 дек\. 2026/)
+
+    const active = within(screen.getByRole('region', { name: 'Активные задачи' }))
+    expect(active.getByText('В работе и в очереди: 1')).toBeTruthy()
+    expect(active.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('40')
+
+    const recent = within(screen.getByRole('region', { name: 'Последние проекты' }))
+    expect(recent.getAllByRole('listitem')).toHaveLength(3)
+    expect(recent.getByText('Стрим 1').closest('li')?.textContent).toMatch(/3 клипа · 20 дек\. 2026/)
+    await user.click(recent.getByRole('link', { name: 'Стрим 1' }))
+    expect(main().getByRole('heading', { level: 1 }).textContent).toBe('Стрим 1')
   })
 
   it('до ответа backend показывает прочерки, а не нули', async () => {

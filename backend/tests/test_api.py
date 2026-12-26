@@ -155,7 +155,7 @@ def test_unknown_folder_key_is_refused(client: TestClient):
 
 def test_dashboard_is_empty_at_first(client: TestClient):
     board = client.get("/api/dashboard").json()
-    assert board.pop("recent_projects") == board.pop("recent_exports") == []
+    assert board.pop("recent_exports") == []
     assert set(board.values()) == {0}
 
 
@@ -189,12 +189,12 @@ def test_dashboard_counts_real_records(client: TestClient, context):
                     finished_at=finished,
                 )
             )
-        session.add(Project(name="Пустой"))
     board = client.get("/api/dashboard").json()
-    assert (board["projects"], board["clips_found"], board["clips_ready"]) == (2, 2, 1)
-    assert (board["exports_completed"], board["active_jobs"]) == (2, 1)
+    assert (board["clips_found"], board["clips_ready"], board["exports_completed"]) == (2, 1, 2)
     assert board["analyzed_ms"] == 60 * 60_000
-    assert {p["name"]: p["clips"] for p in board["recent_projects"]} == {"Стрим 25 декабря": 2, "Пустой": 0}
+    (listed,) = client.get("/api/projects").json()
+    assert listed["clips"] == 2
+    assert client.get(f"/api/projects/{listed['id']}").json()["clips"] == 2
     assert [e["title"] for e in board["recent_exports"]] == ["Клип 1", "Клип 0"]
 
 

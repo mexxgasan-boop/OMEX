@@ -41,6 +41,15 @@ export interface PickFolderOptions {
   current: string
 }
 
+export interface PickRecordingsOptions {
+  title: string
+  multiple: boolean
+  /** Подписи в списке типов файлов. */
+  filters: { video: string; all: string }
+  /** Файл или папка, с которых откроется диалог. */
+  current?: string
+}
+
 export type RendererLogLevel = 'warn' | 'error'
 
 export interface MexeditBridge {
@@ -54,6 +63,12 @@ export interface MexeditBridge {
   pickFolder(options: PickFolderOptions): Promise<string | null>
   /** false — папки нет или система не смогла её открыть. */
   openFolder(target: FolderTarget): Promise<boolean>
+  /** Системный диалог выбора видеофайлов; пустой список — пользователь передумал. */
+  pickRecordings(options: PickRecordingsOptions): Promise<string[]>
+  /** Путь файла, который перетащили в окно. */
+  pathOf(file: File): string
+  /** Показывает запись проекта в Проводнике; false — файла нет на месте. */
+  showRecording(projectId: number): Promise<boolean>
   log(level: RendererLogLevel, message: string): void
 }
 
@@ -64,5 +79,7 @@ export const CHANNELS = {
   backendRestart: 'backend:restart',
   pickFolder: 'folder:pick',
   openFolder: 'folder:open',
+  pickRecordings: 'recording:pick',
+  showRecording: 'recording:show',
   log: 'log',
 } as const

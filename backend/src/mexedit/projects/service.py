@@ -6,13 +6,13 @@ import logging
 import threading
 from pathlib import Path
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session, selectinload
 
 from mexedit.core.errors import AppError
 from mexedit.db.base import utcnow
 from mexedit.db.database import Database
-from mexedit.db.models import AnalysisJob, JobKind, JobStatus, Project, SourceStatus, SourceVideo
+from mexedit.db.models import AnalysisJob, Clip, JobKind, JobStatus, Project, SourceStatus, SourceVideo
 from mexedit.jobs.queue import JobQueue
 from mexedit.media.preview import take_cover
 from mexedit.media.probe import VideoInfo, probe
@@ -73,8 +73,7 @@ class ProjectService:
     def _examine(self, file: SourceFile) -> tuple[VideoInfo, bytes]:
         tools = self._tools()
         info = probe(tools, file.path)
-        seekable = not info.interrupted and info.container != "flv"
-        cover = take_cover(tools, file.path, info.duration_ms, seekable=seekable)
+        cover = take_cover(tools, file.path, info)
         if cover is None:
             raise AppError(
                 "video_undecodable",
@@ -91,23 +90,25 @@ class ProjectService:
             projects = session.scalars(
                 select(Project).join(SourceVideo).options(loading).order_by(Project.id.desc())
             ).unique()
-            return [_view(project) for project in projects]
+            counting = select(Clip.project_id, func.count()).group_by(Clip.project_id)
+            clips = dict(session.execute(counting).all())
+            return [_view(project, clips.get(project.id, 0)) for project in projects]
 
     def get(self, project_id: int) -> ProjectView:
         with self._db.session() as session:
-            return _view(_load(session, project_id))
+            return _view(_load(session, project_id), _count_clips(session, project_id))
 
     def open(self, project_id: int) -> ProjectView:
         with self._db.session() as session:
             project = _load(session, project_id)
             project.last_opened_at = utcnow()
-            return _view(project)
+            return _view(project, _count_clips(session, project_id))
 
     def rename(self, project_id: int, name: str) -> ProjectView:
         with self._db.session() as session:
             project = _load(session, project_id)
             project.name = name
-            return _view(project)
+            return _view(project, _count_clips(session, project_id))
 
     def delete(self, project_id: int) -> None:
         """Удаляет проект из приложения. Сама запись на диске остаётся."""
@@ -219,11 +220,15 @@ def _load(session: Session, project_id: int) -> Project:
     return project
 
 
-def _view(project: Project) -> ProjectView:
+def _count_clips(session: Session, project_id: int) -> int:
+    return session.scalar(select(func.count(Clip.id)).where(Clip.project_id == project_id)) or 0
+
+
+def _view(project: Project, clips: int) -> ProjectView:
     """Заодно проверяет, на месте ли запись: файл могли перенести в любую минуту."""
     source = project.sources[0]
     source.status = SourceStatus.AVAILABLE if _is_in_place(source) else SourceStatus.MISSING
-    return ProjectView.of(project)
+    return ProjectView.of(project, clips)
 
 
 def _is_in_place(source: SourceVideo) -> bool:

@@ -7,19 +7,34 @@ interface StartCardProps {
   icon: ComponentType<{ className?: string }>
   title: string
   text: string
-  stage: Stage
-  large?: boolean
+}
+
+const FRAME = 'flex flex-col rounded-xl border p-5 text-left'
+
+/** Главное действие приложения. */
+export function StartButton({ icon: Icon, title, text, onClick }: StartCardProps & { onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={clsx(FRAME, 'border-accent bg-accent-soft transition-colors hover:border-accent-ink')}
+    >
+      <Icon className="size-8 text-accent-ink" />
+      <span className="mt-5 text-lg font-semibold">{title}</span>
+      <span className="mt-1 text-muted">{text}</span>
+    </button>
+  )
 }
 
 /** Будущее действие. Это не кнопка: нажимать нечего, пока функции нет. */
-export function StartCard({ icon: Icon, title, text, stage, large = false }: StartCardProps) {
+export function StartCard({ icon: Icon, title, text, stage }: StartCardProps & { stage: Stage }) {
   return (
-    <article className="flex flex-col rounded-xl border border-line bg-panel p-5">
+    <article className={clsx(FRAME, 'border-line bg-panel')}>
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <Icon className={clsx('text-faint', large ? 'size-8' : 'size-6')} />
+        <Icon className="size-6 text-faint" />
         <StageBadge stage={stage} />
       </div>
-      <h2 className={clsx('mt-5 font-semibold text-muted', large && 'text-lg')}>{title}</h2>
+      <h2 className="mt-5 font-semibold text-muted">{title}</h2>
       <p className="mt-1 text-faint">{text}</p>
     </article>
   )

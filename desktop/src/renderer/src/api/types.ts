@@ -13,6 +13,10 @@ export type SystemInfo = Schemas['SystemInfo']
 export type SystemMetrics = Schemas['SystemMetrics']
 export type Check = Schemas['Check']
 export type ErrorInfo = Schemas['ErrorInfo']
+export type Project = Schemas['ProjectView']
+export type Recording = Schemas['Recording']
+export type Damage = Schemas['Damage']
+export type Job = Schemas['JobView']
 
 /** Частичное изменение раздела: backend объединяет его с текущими значениями. */
 export type SettingsPatch<S extends SectionName> = {
@@ -20,4 +24,7 @@ export type SettingsPatch<S extends SectionName> = {
 }
 
 export type BackendEvent =
-  { type: 'system.metrics'; data: SystemMetrics } | { type: 'settings.changed'; data: Settings }
+  | { type: 'system.metrics'; data: SystemMetrics }
+  | { type: 'settings.changed'; data: Settings }
+  | { type: 'job.updated'; data: Job }
+  | { type: 'project.changed'; data: Schemas['ProjectChanged'] }

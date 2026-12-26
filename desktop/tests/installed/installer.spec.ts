@@ -6,6 +6,7 @@ import { dirname, join, relative, resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { chromium, expect, test, type Browser } from '@playwright/test'
 import { AppWindow } from '../support/app-window'
+import { CODECS, makeRecording } from '../support/recordings'
 import {
   knownFolder,
   modulesOf,
@@ -37,6 +38,8 @@ const PACKED = join(BUILD, 'installer', 'win-unpacked')
 const FOLDER = 'C:\\Мои программы\\MEXEDIT'
 const UNINSTALLER = 'Uninstall MEXEDIT.exe'
 const CLIP = join('Мои клипы', 'clip.mp4')
+const RECORDINGS = 'C:\\Записи стримов'
+const [DIRECT, CONVERTED] = ['Стрим 25 декабря', 'Стрим 26 декабря'] as const
 const DEBUG_PORT = 9333
 /** Windows и её антивирус, который подгружает себя в чужие процессы. */
 const SYSTEM = ['c:\\windows\\', 'c:\\programdata\\microsoft\\windows defender\\']
@@ -114,6 +117,29 @@ test('первый запуск: работает со своими Python и FF
   expect(await lastLogLine()).toContain('Приложение закрыто')
 })
 
+test('записи добавляются перетаскиванием и воспроизводятся', async () => {
+  await mkdir(RECORDINGS)
+  const files = [join(RECORDINGS, `${DIRECT}.mp4`), join(RECORDINGS, `${CONVERTED}.avi`)] as const
+  await makeRecording(files[0])
+  // Такой файл окно открыть не может: копию для просмотра готовит FFmpeg.
+  await makeRecording(files[1], CODECS.mpeg4)
+
+  const app = await start()
+  const drop = await app.drag([...files])
+  await drop()
+  await expect(app.main.getByText('No damage found')).toHaveCount(files.length)
+  await photo('upload')
+  for (const name of [DIRECT, CONVERTED]) {
+    await app.openProject(name, 'Project history')
+    await app.showsFrame('красный')
+    await app.seek(0.5)
+    await app.showsFrame('зелёный')
+  }
+  await photo('project')
+  // Просмотр открыт, и это не должно ни задержать выход, ни попасть в журнал ошибок.
+  await close()
+})
+
 test('папка «Видео» на отключённом диске: приложение работает и сообщает об этом', async () => {
   moveVideosFolder('Q:\\Записи')
   try {
@@ -146,7 +172,7 @@ test('подменённый код приложения не запускает
   }
 })
 
-test('обновление поверх запущенного приложения сохраняет настройки и файлы пользователя', async () => {
+test('обновление поверх запущенного приложения сохраняет настройки, проекты и файлы', async () => {
   const before = await start()
   await expect(before.page.getByRole('link', { name: 'Settings' })).toBeVisible()
 
@@ -167,6 +193,8 @@ test('обновление поверх запущенного приложен�
   const after = await start()
   await expect(after.page.getByRole('link', { name: 'Settings' })).toBeVisible()
   expect(await readFile(join(data, 'logs', 'desktop.log'), 'utf8')).toContain(`MEXEDIT ${NEXT_VERSION}`)
+  await after.openProject(CONVERTED, 'Project history')
+  await after.showsFrame('зелёный')
   await close()
 })
 
@@ -255,6 +283,7 @@ test('мастер: выбор папки, запуск, удаление вме
   await eventually(() => expect(existsSync(folder)).toBe(false))
   expect(existsSync(data), 'проекты и настройки').toBe(false)
   expect(await readdir(videos), 'видео не удаляются никогда').toHaveLength(5)
+  expect(await readdir(RECORDINGS), 'и исходные записи тоже').toHaveLength(2)
 })
 
 /** Относительные пути файлов и их размеры. */

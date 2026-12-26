@@ -1,4 +1,7 @@
-"""Сводка для главного экрана. Все числа считаются по базе."""
+"""Числа и последние экспорты для главного экрана. Всё считается по базе.
+
+Последние проекты и активные задачи окно берёт из списка проектов: он обновляется событиями.
+"""
 
 from __future__ import annotations
 
@@ -16,21 +19,12 @@ from mexedit.db.models import (
     ExportJob,
     JobKind,
     JobStatus,
-    Project,
     SourceVideo,
 )
 
 router = APIRouter(prefix="/api", tags=["dashboard"])
 
 _RECENT = 5
-_ACTIVE = (JobStatus.QUEUED, JobStatus.RUNNING)
-
-
-class RecentProject(OutputModel):
-    id: int
-    name: str
-    updated_at: datetime
-    clips: int
 
 
 class RecentExport(OutputModel):
@@ -41,14 +35,11 @@ class RecentExport(OutputModel):
 
 
 class Dashboard(OutputModel):
-    projects: int
     clips_found: int
     clips_ready: int
     exports_completed: int
     analyzed_ms: int
     """Суммарная длительность полностью проанализированных записей."""
-    active_jobs: int
-    recent_projects: list[RecentProject]
     recent_exports: list[RecentExport]
 
 
@@ -62,12 +53,6 @@ def dashboard(context: Context) -> Dashboard:
         analyzed = select(AnalysisJob.source_video_id).where(
             AnalysisJob.kind == JobKind.ANALYSIS, AnalysisJob.status == JobStatus.COMPLETED
         )
-        clips = select(func.count(Clip.id)).where(Clip.project_id == Project.id).scalar_subquery()
-        projects = session.execute(
-            select(Project.id, Project.name, Project.updated_at, clips)
-            .order_by(Project.updated_at.desc(), Project.id.desc())
-            .limit(_RECENT)
-        )
         exports = session.execute(
             select(ExportJob.id, Clip.title, ExportJob.output_path, ExportJob.finished_at)
             .join(Clip)
@@ -76,7 +61,6 @@ def dashboard(context: Context) -> Dashboard:
             .limit(_RECENT)
         )
         return Dashboard(
-            projects=count(Project),
             clips_found=count(Clip),
             clips_ready=count(Clip, Clip.status == ClipStatus.READY),
             exports_completed=count(ExportJob, ExportJob.status == JobStatus.COMPLETED),
@@ -86,9 +70,6 @@ def dashboard(context: Context) -> Dashboard:
                 )
             )
             or 0,
-            active_jobs=count(AnalysisJob, AnalysisJob.status.in_(_ACTIVE))
-            + count(ExportJob, ExportJob.status.in_(_ACTIVE)),
-            recent_projects=[RecentProject(id=i, name=n, updated_at=u, clips=c) for i, n, u, c in projects],
             recent_exports=[
                 RecentExport(id=i, title=t, path=p, finished_at=f) for i, t, p, f in exports if p and f
             ],

@@ -86,9 +86,10 @@ class ProjectView(OutputModel):
     last_opened_at: datetime | None
     recording: Recording
     check: JobView | None
+    clips: int
 
     @classmethod
-    def of(cls, project: Project) -> ProjectView:
+    def of(cls, project: Project, clips: int) -> ProjectView:
         source = project.sources[0]
         checks = [job for job in source.jobs if job.kind is JobKind.CHECK]
         return cls(
@@ -98,6 +99,7 @@ class ProjectView(OutputModel):
             last_opened_at=project.last_opened_at,
             recording=Recording.of(source),
             check=JobView.of(checks[-1]) if checks else None,
+            clips=clips,
         )
 
 
