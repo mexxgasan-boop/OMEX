@@ -17,7 +17,7 @@ from sqlalchemy import event, update
 from mexedit.db.models import AnalysisJob, Clip, EventType, JobStatus, Project, SourceVideo
 from mexedit.media import fmp4
 from mexedit.system.process import run_tool
-from samples import AAC, H264, IN_PARTS, Samples
+from samples import AAC, AVI, H264, IN_PARTS, Samples
 
 LIMIT_S = 60
 
@@ -169,6 +169,15 @@ def test_damage_is_reported_after_the_check(client: TestClient, samples: Samples
     project = checked(client, add(client, broken)["project"]["id"])
     assert project["recording"]["damage"], "запись открывается, но о сбое нужно предупредить"
     assert client.get(f"/api/projects/{project['id']}/video").status_code == 200
+
+
+def test_damage_in_avi_is_reported_too(client: TestClient, samples: Samples):
+    """FFmpeg о нём молчит, и пропажу видно только по оглавлению файла."""
+    broken = samples.damaged("испорчена.avi", samples.video("минута.avi", *AVI, seconds=60))
+    recording = checked(client, add(client, broken)["project"]["id"])["recording"]
+    assert recording["duration_ms"] == pytest.approx(60_000, abs=200)
+    (damage,) = recording["damage"]
+    assert 25_000 < damage["start_ms"] < damage["end_ms"] < 40_000
 
 
 @pytest.mark.parametrize(

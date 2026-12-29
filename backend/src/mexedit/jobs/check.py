@@ -14,16 +14,13 @@ from mexedit.core.schema import OutputModel
 from mexedit.db.database import Database
 from mexedit.db.models import SourceVideo
 from mexedit.jobs.task import Task
-from mexedit.media import fmp4
+from mexedit.media import avi, fmp4
 from mexedit.media.probe import has_sound
 from mexedit.media.scan import WARM_UP_MS, Damage, Scan, reaches, scan_args
 from mexedit.media.seek import open_at
 from mexedit.system.ffmpeg import FfmpegTools
 
 log = logging.getLogger("mexedit.jobs")
-
-_STEP_MS = 500
-"""Как часто запоминать место, до которого дошла проверка. Отметки приходят чаще."""
 
 
 class ProjectChanged(OutputModel):
@@ -52,7 +49,7 @@ class RecordingCheck:
         start_ms = int(task.checkpoint.get("position_ms", 0))
         found = [Damage.model_validate(item) for item in task.checkpoint.get("damage", [])]
         parts = fmp4.read(path)
-        scan = Scan(duration_ms, start_ms, found, parts)
+        scan = Scan(duration_ms, start_ms, found, parts or avi.read(path))
 
         def read_from(moment_ms: int) -> int:
             opening = open_at(path, container, moment_ms, interrupted=interrupted)
@@ -88,11 +85,7 @@ def _run(task: Task, tools: FfmpegTools, scan: Scan, args: list[str]) -> int:
         task.tool(tools.ffmpeg, args, stderr=subprocess.STDOUT) as process,
         io.TextIOWrapper(cast("BinaryIO", process.stdout), "utf-8", "replace") as output,
     ):
-        saved_ms = scan.position_ms
         for position_ms in scan.read(output):
-            if position_ms - saved_ms < _STEP_MS:
-                continue
-            saved_ms = position_ms
             damage = [item.model_dump() for item in scan.damage]
             share = min(position_ms / scan.duration_ms, 0.99)
             task.advance(share, {"position_ms": position_ms, "damage": damage})

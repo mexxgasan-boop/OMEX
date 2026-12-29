@@ -47,31 +47,43 @@ jobs:
         env:
           FFMPEG_DIR: ${{ github.workspace }}/build/runtime/ffmpeg
 
-  # ВРЕМЕННО: поиск редкого сбоя, см. backend/tests/stress.py.
+  # ВРЕМЕННО: поиск редкого сбоя, см. desktop/tests/e2e/stress.spec.ts.
   stress:
-    name: Stress ${{ matrix.load }} ${{ matrix.copy }}
+    name: Stress ${{ matrix.copy }}
     runs-on: windows-latest
     timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        load: [busy]
-        copy: [1, 2, 3, 4]
+        include:
+          - { copy: 1, spec: "tests/e2e/stress.spec.ts", times: 200 }
+          - { copy: 2, spec: "tests/e2e/stress.spec.ts", times: 200 }
+          - { copy: 3, spec: "tests/e2e/stress.spec.ts", times: 200 }
+          - { copy: 4, spec: "tests/e2e/recordings.spec.ts:25", times: 60 }
     defaults:
       run:
-        working-directory: backend
+        working-directory: desktop
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-      - run: uv sync --locked
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - run: npm ci
+      - run: uv sync --locked --project ../backend
       - uses: actions/cache/restore@v6
         with:
           path: build/cache
           key: runtime-${{ hashFiles('packaging/runtime.lock.json') }}
-      - run: uv run --group packaging python ../packaging/build_runtime.py --only-ffmpeg
-      - run: uv run python tests/stress.py 480 ${{ matrix.load }}
+      - run: npm run runtime
+      - run: npm run build
+      - run: >-
+          npx playwright test --project app --trace off --workers 4 --max-failures 4
+          --global-timeout 780000 --repeat-each ${{ matrix.times }} ${{ matrix.spec }}
         env:
-          FFMPEG_DIR: ${{ github.workspace }}/build/runtime/ffmpeg
+          STRESS: "1"
 
   desktop:
     name: Desktop

@@ -18,7 +18,8 @@ const position = ({ page }: MexeditApp) => page.getByTestId('position')
 async function add(app: MexeditApp, ...paths: string[]) {
   await app.answerDialog(...paths)
   await app.main.getByRole('button', { name: /^Загрузить запись/ }).click()
-  await expect(queue(app).getByText('Повреждений нет')).toHaveCount(paths.length)
+  // Если с какой-то записью что-то не так, в отчёте видно, с какой именно и что.
+  await expect(queue(app).getByRole('listitem')).toContainText(paths.map(() => 'Повреждений нет'))
 }
 
 test('записи разных форматов добавляются, открываются и воспроизводятся', async ({ launch, workspace }) => {

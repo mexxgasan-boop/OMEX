@@ -18,7 +18,7 @@ from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from itertools import islice, pairwise
 from pathlib import Path
-from typing import BinaryIO, NamedTuple
+from typing import BinaryIO, ClassVar, NamedTuple
 
 _PART = b"moof\0\0\0\x10mfhd"
 """Так начинается каждая часть. Перед этими байтами стоит только длина её оглавления."""
@@ -73,6 +73,8 @@ class _Part(NamedTuple):
 
 @dataclass(frozen=True, slots=True)
 class Fragments:
+    keeps_time: ClassVar[bool] = True
+
     path: Path
     layout: _Layout
     duration_ms: int

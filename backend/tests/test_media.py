@@ -11,13 +11,13 @@ from pathlib import Path
 import pytest
 
 from mexedit.core.errors import AppError
-from mexedit.media import flv, fmp4, matroska
+from mexedit.media import avi, flv, fmp4, matroska
 from mexedit.media.preview import take_cover, window_can_play
 from mexedit.media.probe import _fps, _Stream, has_sound, probe
 from mexedit.media.scan import WARM_UP_MS, Damage, Scan, reaches, scan_args
 from mexedit.media.seek import open_at
 from mexedit.media.source import open_source
-from samples import AAC, H264, IN_PARTS, Samples
+from samples import AAC, AVI, H264, IN_PARTS, Samples
 
 # --- Сведения о записи --------------------------------------------------------------------------
 
@@ -338,7 +338,8 @@ def scan(samples: Samples, path: Path, start_ms: int = 0) -> Scan:
     info = probe(samples.tools, path)
     opening = open_at(path, info.container, max(0, start_ms - WARM_UP_MS), interrupted=info.interrupted)
     parts = fmp4.read(path)
-    result = Scan(info.duration_ms, start_ms, parts=parts, origin_ms=opening.start_ms)
+    contents = parts or avi.read(path)
+    result = Scan(info.duration_ms, start_ms, contents=contents, origin_ms=opening.start_ms)
     command = [str(samples.tools.ffmpeg), *scan_args(opening, sound=has_sound(info.audio_codec))]
     done = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=True)
     list(result.read(done.stdout.decode("utf-8", "replace").splitlines()))
@@ -349,9 +350,9 @@ def scan(samples: Samples, path: Path, start_ms: int = 0) -> Scan:
     return result
 
 
-@pytest.mark.parametrize("suffix", ["mp4", "mkv", "flv", "ts"])
+@pytest.mark.parametrize("suffix", ["mp4", "mkv", "mov", "avi", "flv", "ts"])
 def test_damage_is_noticed_in_every_container(samples: Samples, suffix: str):
-    whole = samples.video(f"минута.{suffix}", seconds=60)
+    whole = samples.video(f"минута.{suffix}", *(AVI if suffix == "avi" else ()), seconds=60)
     healthy = scan(samples, whole)
     assert healthy.damage == [], healthy.last_error
     assert healthy.position_ms == pytest.approx(60_000, abs=1_000)
@@ -360,6 +361,54 @@ def test_damage_is_noticed_in_every_container(samples: Samples, suffix: str):
     assert places, "сбой в середине файла не замечен"
     assert 20_000 < places[0].start_ms < 40_000
     assert places[-1].end_ms < 50_000
+
+
+@pytest.mark.parametrize("large", [False, True], ids=["обычный", "большой"])
+def test_lost_frames_of_avi_are_found_by_its_index(samples: Samples, large: bool):
+    """FFmpeg обходит испорченный кусок молча, а время после него считает неверно."""
+    whole = samples.video("минута.avi", *AVI, seconds=60)
+    if large:
+        whole = samples.large_avi("большой.avi", whole)
+        assert avi.read(whole) is not None
+    assert scan(samples, whole).damage == []
+
+    broken = samples.damaged(f"две дыры {large}.avi", whole, 0.2, 0.7)
+    result = scan(samples, broken)
+    first, second = result.damage
+    assert (first.start_ms, first.end_ms) == pytest.approx((10_000, 13_200), abs=1_000)
+    assert (second.start_ms, second.end_ms) == pytest.approx((42_300, 45_600), abs=1_000)
+    assert result.position_ms == pytest.approx(60_000, abs=1_000)
+    # Продолжение прерванной проверки приводит туда же.
+    (continued,) = scan(samples, broken, start_ms=30_000).damage
+    assert continued.start_ms == pytest.approx(second.start_ms, abs=500)
+    assert continued.end_ms == pytest.approx(second.end_ms, abs=500)
+
+
+def test_frames_skipped_while_recording_are_not_damage(samples: Samples):
+    path = samples.folder / "с пропусками.avi"
+    dropping = ("-bsf:v", r"noise=drop=eq(mod(n\,7)\,3)")
+    samples.run("-i", samples.video("минута.avi", *AVI, seconds=60), "-c", "copy", *dropping, path)
+    frames = avi.read(path)
+    assert frames is not None
+    assert 50 < frames.places.count(0) < 100
+    assert scan(samples, path).damage == []
+
+
+def test_no_number_in_the_tables_breaks_the_reading_of_avi(samples: Samples, tmp_path: Path):
+    whole = samples.video("четыре секунды.avi", *AVI)
+    for path in (whole, samples.large_avi("четыре секунды, большой.avi", whole)):
+        data = path.read_bytes()
+        index = data.rindex(b"idx1") if path == whole else data.rindex(b"ix00")
+        copy = tmp_path / path.name
+        copy.write_bytes(data)
+        with copy.open("r+b", buffering=0) as file:
+            for place, value in product([*range(400), *range(index, index + 60)], (b"\xff" * 4, bytes(4))):
+                file.seek(place)
+                file.write(value)
+                if frames := avi.read(copy):
+                    assert all(0 <= start < end for start, end in frames.broken(0, 4_000)), place
+                file.seek(place)
+                file.write(data[place : place + 4])
 
 
 @pytest.mark.parametrize("suffix", ["mp4", "flv", "ts"])
@@ -470,7 +519,7 @@ def test_close_failures_are_one_place_and_distant_are_not():
 def test_broken_part_and_errors_around_it_are_one_place(samples: Samples, steps, place: tuple[int, int]):
     parts = fmp4.read(samples.minute_in_parts("сбой в части.mp4", 10))
     assert parts is not None
-    result = Scan(60_000, parts=parts)
+    result = Scan(60_000, contents=parts)
     list(result.read(output(*steps)))
     result.finish(interrupted=False)
     assert [(damage.start_ms, damage.end_ms) for damage in result.damage] == [place]
@@ -483,6 +532,17 @@ def test_marks_and_errors_may_share_a_line():
         result.read(["checked=10", "[h264 @ 0x55] checked=11", "[error] no frame!checked=12.5", "checked=13"])
     )
     assert result.damage == [Damage(start_ms=11_000, end_ms=12_500)]
+
+
+def test_torn_remark_about_the_output_is_not_damage():
+    """Замечание, которое не относится к записи, узнаётся по началу, а отметка бывает сразу за ним."""
+    result = Scan(100_000)
+    list(
+        result.read(["checked=10", "[null @ 0x55] checked=11", "[error] invalid dts: 250 >= 0", "checked=13"])
+    )
+    assert result.damage == []
+    list(result.read(["checked=20", "[aac @ 0x55] [warning] checked=21", "corrupt frame", "checked=23"]))
+    assert result.damage == [Damage(start_ms=21_000, end_ms=23_000)]
 
 
 def test_lost_end_is_damage():

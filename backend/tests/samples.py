@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import struct
 import subprocess
 from pathlib import Path
 
@@ -14,6 +15,7 @@ H264 = ("-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-g", 
 AAC = ("-c:a", "aac")
 IN_PARTS = ("-movflags", "frag_keyframe+empty_moov+delay_moov")
 """Так OBS пишет «Фрагментированный MP4»."""
+AVI = ("-c:v", "mpeg4", "-g", "20", "-c:a", "libmp3lame")
 
 
 class Samples:
@@ -90,11 +92,35 @@ class Samples:
         path.write_bytes(data)
         return path
 
-    def damaged(self, name: str, source: Path) -> Path:
-        """Середина файла испорчена, как бывает при сбое диска."""
+    def large_avi(self, name: str, source: Path) -> Path:
+        """AVI с таким оглавлением, как у файлов больше гигабайта: своё в каждой части и общий их список."""
         path = self.folder / name
         data = bytearray(source.read_bytes())
-        middle, length = len(data) // 2, len(data) // 20
-        data[middle : middle + length] = bytes(length)
+        usual, start = data.rindex(b"idx1"), data.index(b"movi")
+        index = [*struct.iter_unpack("<4sIII", data[usual + 8 :])]
+        for track in (b"00dc", b"01wb"):
+            rows, entries = [row for row in index if row[0] == track], b""
+            for part in (rows[: len(rows) // 2], rows[len(rows) // 2 :]):
+                table = struct.pack("<HBBI4sQI", 2, 0, 1, len(part), track, start, 0)
+                for _name, flags, place, size in part:
+                    table += struct.pack("<II", place + 8, size if flags & 0x10 else size | 0x80000000)
+                entries += struct.pack("<QII", len(data), len(table) + 8, len(part))
+                data += b"ix" + track[:2] + struct.pack("<I", len(table)) + table
+            # Место под общий список FFmpeg оставляет у каждой дорожки.
+            common = data.index(b"JUNK")
+            data[common : common + 4] = b"indx"
+            data[common + 12 : common + 16] = struct.pack("<I", 2)
+            data[common + 32 : common + 32 + len(entries)] = entries
+        data[usual : usual + 4] = b"JUNK"
+        path.write_bytes(data)
+        return path
+
+    def damaged(self, name: str, source: Path, *places: float) -> Path:
+        """Испорчена двадцатая часть файла в его середине или в указанных долях, как бывает при сбое диска."""
+        path = self.folder / name
+        data = bytearray(source.read_bytes())
+        for place in places or (0.5,):
+            start, length = int(len(data) * place), len(data) // 20
+            data[start : start + length] = bytes(length)
         path.write_bytes(data)
         return path

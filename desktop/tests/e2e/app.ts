@@ -78,9 +78,10 @@ export const test = base.extend<Fixtures>({
     for (const electron of [...running]) await electron.close()
     const journal = (name: string) => readFile(join(workspace.data, 'logs', name), 'utf8').catch(() => '')
     if (info.status !== info.expectedStatus) {
+      // Не вложением: от него в выводе остаётся только начало.
       for (const name of ['desktop.log', 'backend.log', 'errors.log']) {
         const body = await journal(name)
-        if (body) await info.attach(name, { body, contentType: 'text/plain' })
+        if (body) console.log(`${name}, ${info.title}:\n${body}`)
       }
     }
     expect(await journal('errors.log'), 'журнал ошибок').toMatch(workspace.errors)
