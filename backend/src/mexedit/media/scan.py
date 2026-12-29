@@ -168,11 +168,13 @@ class Scan:
 
     def _check_contents(self, end_ms: int) -> None:
         """Ищет пропажу между прежним местом и новым: сейчас эти данные ещё в памяти компьютера."""
-        for start_ms, stop_ms in self.contents.broken(self._checked_ms, end_ms) if self.contents else ():
+        begin_ms, self._checked_ms = self._checked_ms, end_ms
+        if self.contents is None:
+            return
+        for start_ms, stop_ms in self.contents.broken(begin_ms, end_ms):
             self._add(start_ms, stop_ms)
-            if self.contents and not self.contents.keeps_time:
+            if not self.contents.keeps_time:
                 self.origin_ms += stop_ms - start_ms
-        self._checked_ms = end_ms
 
     def _report(self, end_ms: int) -> None:
         start_ms, self._failed_ms = self._failed_ms or 0, None

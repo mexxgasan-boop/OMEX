@@ -90,8 +90,9 @@ def read(path: Path) -> Frames | None:
                 if not scale or not rate or not places:
                     return None
                 frames = Frames(path, track, Fraction(scale * 1000, rate), places)
+                first = next((number for number, place in enumerate(places) if place), None)
                 # Если неверен даже первый кадр, верить оглавлению нельзя.
-                return frames if frames.has(file, 0) else None
+                return frames if first is not None and frames.has(file, first) else None
     except (OSError, OverflowError, ValueError):
         pass
     return None
@@ -112,8 +113,8 @@ def _single(file: BinaryIO, table: bytes, track: bytes, data: int) -> array[int]
 
 def _several(file: BinaryIO, table: bytes) -> array[int]:
     places = array("q")
-    for start, length, _duration in struct.iter_unpack("<QII", _rows(table, 16)):
-        part = _load(file, _Chunk(b"", start + _HEADER, start + length))
+    for start, _size, _duration in struct.iter_unpack("<QII", _rows(table, 16)):
+        part = _load(file, next(_chunks(file, start, start + _HEADER), None))
         rows = _rows(part, 8)
         if not rows:
             # Без одной части у всех следующих кадров было бы неверное время.

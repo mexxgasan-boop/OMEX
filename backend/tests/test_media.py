@@ -394,6 +394,24 @@ def test_frames_skipped_while_recording_are_not_damage(samples: Samples):
     assert scan(samples, path).damage == []
 
 
+def test_wrong_index_of_avi_is_not_trusted(samples: Samples, tmp_path: Path):
+    """Иначе целая запись показалась бы повреждённой вся."""
+    data = bytearray(samples.video("четыре секунды.avi", *AVI).read_bytes())
+    rows = data.rindex(b"idx1") + 8
+    data[rows + 12 : rows + 16] = bytes(4)
+    path = tmp_path / "первый кадр пуст.avi"
+    path.write_bytes(data)
+    frames = avi.read(path)
+    assert frames is not None
+    assert frames.broken(0, 4_000) == []
+
+    for row in range(rows, len(data) - 15, 16):
+        place = int.from_bytes(data[row + 8 : row + 12], "little")
+        data[row + 8 : row + 12] = (place + 2).to_bytes(4, "little")
+    path.write_bytes(data)
+    assert avi.read(path) is None
+
+
 def test_no_number_in_the_tables_breaks_the_reading_of_avi(samples: Samples, tmp_path: Path):
     whole = samples.video("четыре секунды.avi", *AVI)
     for path in (whole, samples.large_avi("четыре секунды, большой.avi", whole)):

@@ -44,13 +44,13 @@
 
 ## Файлы
 
-Написано около 4 800 строк кода и 3 500 строк тестов.
+Написано около 5 000 строк кода и 3 600 строк тестов.
 
 **Созданы:**
 
 | Где | Что |
 | --- | --- |
-| `backend/src/mexedit/media` | Чтение видео: `source` — файл пользователя, `probe` — сведения, `scan` — повреждения, `seek`, `matroska`, `flv` — перемотка без указателя, `fmp4` — MP4, записанный частями, `preview` — обложка и копия на лету |
+| `backend/src/mexedit/media` | Чтение видео: `source` — файл пользователя, `probe` — сведения, `scan` — повреждения, `seek`, `matroska`, `flv` — перемотка без указателя, `fmp4` — MP4, записанный частями, `avi` — оглавление AVI, `preview` — обложка и копия на лету |
 | `backend/src/mexedit/jobs` | Очередь задач и проверка записи |
 | `backend/src/mexedit/projects`, `api/routes/projects.py`, `api/routes/jobs.py` | Проекты, поиск перемещённых записей, API |
 | `backend/src/mexedit/system/cloud.py`, `core/paths.py` | Облачные папки, проверка путей из окна |
