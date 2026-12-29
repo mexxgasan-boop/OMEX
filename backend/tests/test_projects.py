@@ -193,8 +193,10 @@ def test_check_steps_over_broken_parts(
     assert places == [pytest.approx(place, abs=0.6) for place in expected]
 
 
-@pytest.mark.parametrize("filler", [b"\0", b"\x55"], ids=["нули", "мусор"])
-@pytest.mark.parametrize("lost", ["сектор диска", "вся часть", "всё, кроме заголовка", "одна дорожка"])
+@pytest.mark.parametrize("filler", [b"\0", b"\x55", b"\xff"], ids=["нули", "мусор", "единицы"])
+@pytest.mark.parametrize(
+    "lost", ["сектор диска", "вся часть", "всё, кроме заголовка", "одна дорожка", "конец оглавления"]
+)
 def test_part_skipped_by_ffmpeg_is_reported(client: TestClient, samples: Samples, lost: str, filler: bytes):
     """Чаще всего сбой оставляет нули. Такую часть FFmpeg пропускает и ничего об этом не говорит."""
     path = samples.minute_in_parts(f"сбой: {lost} {filler[0]}.mp4")
@@ -207,16 +209,17 @@ def test_part_skipped_by_ffmpeg_is_reported(client: TestClient, samples: Samples
         "вся часть": (start, following),
         "всё, кроме заголовка": (start + 8, tables_end),
         "одна дорожка": (data.rindex(b"traf", start, tables_end) - 4, tables_end),
+        "конец оглавления": (start + 150, tables_end),
     }[lost]
     data[first:last] = filler * (last - first)
     path.write_bytes(data)
     recording = checked(client, add(client, path)["project"]["id"])["recording"]
     assert recording["duration_ms"] == pytest.approx(60_000, abs=100)
     (damage,) = recording["damage"]
-    assert (damage["start_ms"], damage["end_ms"]) == (
-        pytest.approx(20_000, abs=600),
-        pytest.approx(22_000, abs=600),
-    )
+    # Об этой порче FFmpeg сообщает сам, но раньше, чем покажет последние кадры до неё.
+    early_ms = 1_600 if lost == "конец оглавления" else 600
+    assert 20_000 - early_ms <= damage["start_ms"] <= 20_600
+    assert damage["end_ms"] == pytest.approx(22_000, abs=600), "дальше запись цела"
 
 
 def test_part_lost_in_interrupted_recording_is_reported(client: TestClient, samples: Samples):

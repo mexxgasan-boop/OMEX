@@ -258,6 +258,24 @@ def test_recording_in_parts_survives_a_cut_anywhere(
     assert result.damage == [], result.last_error
 
 
+def test_hybrid_recording_is_readable_after_a_crash(samples: Samples, tmp_path: Path):
+    """«Гибридный MP4» из OBS становится обычным файлом в самом конце, а до тех пор пишется частями."""
+    flags = f"{IN_PARTS[1]}+default_base_moof+skip_trailer"
+    data = samples.video(
+        "гибридный.mp4", *H264, "-bf", "2", *AAC, "-movflags", flags, seconds=20
+    ).read_bytes()
+    tracks = data.index(b"moov") - 4
+    # Место под заголовок, который потом закрыл бы всё написанное одним блоком.
+    reserved = (16).to_bytes(4) + b"free" + bytes(8)
+    path = tmp_path / "obs закрылся.mp4"
+    path.write_bytes(data[:tracks] + reserved + data[tracks : len(data) * 3 // 4])
+    info = probe(samples.tools, path)
+    assert (info.container, info.interrupted) == ("fmp4", True)
+    assert info.duration_ms == pytest.approx(15_000, abs=1_500)
+    assert take_cover(samples.tools, path, info)
+    assert scan(samples, path).damage == []
+
+
 def test_hole_is_found_even_if_the_sound_before_it_runs_late(samples: Samples):
     """Последний звуковой кадр целой части часто кончается уже после начала следующей."""
     found = fmp4.read(samples.minute_in_parts("сбой в середине.mp4", 10, 11, 20, 28, 29))

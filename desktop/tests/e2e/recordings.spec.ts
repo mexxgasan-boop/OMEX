@@ -63,6 +63,9 @@ test('записи разных форматов добавляются, отк�
       await expect(position(app)).toHaveText(/^0:1[7-9]/)
       await app.page.keyboard.press('Space')
       await expect(app.main.getByRole('button', { name: 'Воспроизвести' })).toBeVisible()
+      // У самого конца тоже есть что показать.
+      await app.seek(0.999)
+      await app.showsFrame('синий')
     })
   }
   expect(await sizes(), 'исходные записи').toEqual(before)
