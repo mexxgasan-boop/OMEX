@@ -145,10 +145,7 @@ def test_exits_when_electron_disappears(launch_backend):
 def test_open_event_stream_does_not_block_shutdown(launch_backend):
     backend = launch_backend()
     backend.start()
-    headers = {"Authorization": f"Bearer {backend.token}"}
-    with connect(
-        f"ws://127.0.0.1:{backend.port}/api/events", additional_headers=headers, origin=ORIGIN
-    ) as events:
+    with listen(backend) as events:
         assert json.loads(events.recv(timeout=20))["type"] == "system.metrics"
         started = time.monotonic()
         backend.write(b'{"cmd": "shutdown"}')
@@ -156,6 +153,11 @@ def test_open_event_stream_does_not_block_shutdown(launch_backend):
         assert time.monotonic() - started < 10
         with pytest.raises(ConnectionClosed):
             read_until_closed(events)
+
+
+def listen(backend: Backend) -> ClientConnection:
+    headers = {"Authorization": f"Bearer {backend.token}"}
+    return connect(f"ws://127.0.0.1:{backend.port}/api/events", additional_headers=headers, origin=ORIGIN)
 
 
 def read_until_closed(events: ClientConnection) -> None:
@@ -271,13 +273,20 @@ def test_unusable_data_folder_is_reported(launch_backend, tmp_path):
 
 
 def start_check(launch_backend, samples: Samples) -> tuple[Backend, dict]:
-    """Backend, который прямо сейчас проверяет часовую запись."""
+    """Backend, который прямо сейчас проверяет многочасовую запись: FFmpeg запущен, и часть уже готова."""
+    recording = samples.long("три часа.mkv")
     backend = launch_backend(ffmpeg_dir=str(samples.tools.ffmpeg.parent))
     ready = backend.start()
-    status, answer = backend.ask("POST", "/api/projects", {"path": str(samples.long("час.mkv", hours=1))})
-    assert status == 200, answer
-    wait_for_check(backend, "running")
-    return backend, ready
+    with listen(backend) as events:
+        status, answer = backend.ask("POST", "/api/projects", {"path": str(recording)})
+        assert status == 200, answer
+        deadline = time.monotonic() + START_LIMIT_S
+        while True:
+            event = json.loads(events.recv(timeout=20))
+            if event["type"] == "job.updated" and event["data"]["progress"] > 0:
+                assert event["data"]["status"] == "running"
+                return backend, ready
+            assert time.monotonic() < deadline, event
 
 
 def wait_for_check(backend: Backend, status: str) -> dict:
@@ -292,7 +301,6 @@ def wait_for_check(backend: Backend, status: str) -> dict:
 
 def test_interrupted_check_continues_after_restart(launch_backend, samples: Samples):
     first, _ = start_check(launch_backend, samples)
-    time.sleep(0.5)
     first.write(b'{"cmd": "shutdown"}')
     assert first.process.wait(START_LIMIT_S) == 0
     with closing(sqlite3.connect(first.data_dir / "mexedit.db")) as raw:

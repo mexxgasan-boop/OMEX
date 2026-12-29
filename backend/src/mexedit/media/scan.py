@@ -41,6 +41,9 @@ _LOST_END_MS = 5_000
 _LATE_MS = 60_000
 """Длительность в файле бывает неточной, но время намного больше неё означает, что испорчено само время."""
 _END_TIMEOUT_S = 60
+_FOREVER_S = 10**9
+"""Без конца отрезка FFprobe читает незаполненную память. В Windows он из-за этого в 8 случаях из 100 молча
+отвечал, что данных нет, и целая запись считалась повреждённой."""
 
 
 class Damage(OutputModel):
@@ -55,7 +58,7 @@ def reaches(tools: FfmpegTools, path: Path, moment_ms: int, parts: Fragments | N
             return False
         moment_ms = target_ms
     moment = moment_ms / 1000
-    args = ["-v", "error", "-read_intervals", f"{moment:.3f}%", *input_options(path, parts)]
+    args = ["-v", "error", "-read_intervals", f"{moment:.3f}%{_FOREVER_S}", *input_options(path, parts)]
     args += ["-show_entries", "packet=pts_time,dts_time", "-of", "csv=p=0"]
     try:
         done = run_tool(tools.ffprobe, args, timeout=_END_TIMEOUT_S)
@@ -76,8 +79,9 @@ def scan_args(opening: Opening, *, sound: bool) -> list[str]:
         *("-threads", "1", "-skip_frame", "nokey", *opening.options),
         # Выводы раздельные: в общем картинка копилась бы в памяти, пока не начнётся звук.
         *("-map", "0:V:0", *_marks("pipe:1")),
-        # Отметки каждые полсекунды: звуковых кадров в записи миллионы.
-        *(("-map", "0:a:0", "-af", "asetnsamples=24000", *_marks("pipe:2")) if sound else ()),
+        # Отметки каждые 0,1 с. Несколько последних ещё не напечатаны, когда приходит ошибка, поэтому
+        # с редкими отметками место сбоя получалось бы на пару секунд раньше настоящего.
+        *(("-map", "0:a:0", "-af", "asetnsamples=4800", *_marks("pipe:2")) if sound else ()),
     ]
 
 

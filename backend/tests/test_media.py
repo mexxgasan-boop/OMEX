@@ -386,6 +386,12 @@ def test_tracks_of_different_length_are_not_damage(samples: Samples, name: str, 
     assert not reaches(samples.tools, path, 65_000)
 
 
+def test_end_of_recording_is_found_every_time(samples: Samples):
+    """FFprobe в Windows отвечал по-разному: примерно в 8 случаях из 100 данных в конце «не было»."""
+    path = samples.video("минута.mkv", seconds=60)
+    assert [reaches(samples.tools, path, 55_000) for _ in range(25)] == [True] * 25
+
+
 def test_picture_without_sound_and_with_rare_key_frames_is_not_damage(samples: Samples):
     path = samples.video("без звука.mp4", *H264, "-g", "600", tracks=0, seconds=60)
     result = scan(samples, path)

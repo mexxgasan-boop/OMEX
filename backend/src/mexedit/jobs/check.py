@@ -22,6 +22,9 @@ from mexedit.system.ffmpeg import FfmpegTools
 
 log = logging.getLogger("mexedit.jobs")
 
+_STEP_MS = 500
+"""Как часто запоминать место, до которого дошла проверка. Отметки приходят чаще."""
+
 
 class ProjectChanged(OutputModel):
     """Событие: сведения о записи уточнились, проект нужно перечитать."""
@@ -84,7 +87,11 @@ def _run(task: Task, tools: FfmpegTools, scan: Scan, args: list[str]) -> int:
         task.tool(tools.ffmpeg, args, stderr=subprocess.STDOUT) as process,
         io.TextIOWrapper(cast("BinaryIO", process.stdout), "utf-8", "replace") as output,
     ):
+        saved_ms = scan.position_ms
         for position_ms in scan.read(output):
+            if position_ms - saved_ms < _STEP_MS:
+                continue
+            saved_ms = position_ms
             damage = [item.model_dump() for item in scan.damage]
             share = min(position_ms / scan.duration_ms, 0.99)
             task.advance(share, {"position_ms": position_ms, "damage": damage})

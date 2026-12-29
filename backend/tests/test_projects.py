@@ -346,7 +346,7 @@ def test_moved_recording_is_noticed_and_can_be_shown_again(client: TestClient, v
 
 
 def test_another_recording_is_not_accepted_instead(client: TestClient, samples: Samples, video: Path):
-    project_id = add(client, video)["project"]["id"]
+    project_id = checked(client, add(client, video)["project"]["id"])["id"]
     video.unlink()
     other = samples.video("другая.mp4", seconds=9)
     answer = client.post(f"/api/projects/{project_id}/relocate", json={"path": str(other)})
@@ -386,7 +386,7 @@ def test_whole_moved_folder_is_found_by_one_file(client: TestClient, samples: Sa
 
 
 def test_adding_moved_recording_revives_its_project(client: TestClient, video: Path, tmp_path: Path):
-    project_id = add(client, video)["project"]["id"]
+    project_id = checked(client, add(client, video)["project"]["id"])["id"]
     moved = shutil.move(video, tmp_path / "новое место.mp4")
     answer = add(client, moved)
     assert (answer["created"], answer["project"]["id"]) == (False, project_id)

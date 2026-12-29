@@ -17,6 +17,10 @@ from mexedit.system.ffmpeg import find_ffmpeg
 from samples import Samples
 from support import FFMPEG_DIR, ORIGIN, PORT
 
+os.environ.setdefault("MALLOC_PERTURB_", "90")
+"""В Linux программы получают чистую память, а в Windows — с остатками прежних данных. Так ошибки FFmpeg
+с незаполненной памятью видны и здесь."""
+
 _OLDEST_FFMPEG = 7
 """Более старые отмеряют ход по самому быстрому потоку, а не по отстающему. В поставке — версия 8."""
 
