@@ -17,7 +17,7 @@ from mexedit.core.schema import OutputModel
 from mexedit.media.fmp4 import Fragments
 from mexedit.media.seek import Opening
 from mexedit.media.source import input_options
-from mexedit.system.ffmpeg import FfmpegTools
+from mexedit.system.ffmpeg import FfmpegTools, reason
 from mexedit.system.process import run_tool
 
 log = logging.getLogger("mexedit.video")
@@ -64,6 +64,10 @@ def reaches(tools: FfmpegTools, path: Path, moment_ms: int, parts: Fragments | N
         done = run_tool(tools.ffprobe, args, timeout=_END_TIMEOUT_S)
     except subprocess.TimeoutExpired:
         log.info("Конец записи не прочитан за %s с: %s", _END_TIMEOUT_S, path)
+        return True
+    if done.returncode != 0:
+        # Если конец потерян, FFprobe просто не находит данных. Его собственный отказ ничего не значит.
+        log.warning("Конец записи не прочитан, код %s: %s: %s", done.returncode, path, reason(done.stderr))
         return True
     times = done.stdout.decode("ascii", "replace").replace(",", "\n").split()
     return any(_seconds(time) >= moment for time in times)

@@ -68,6 +68,7 @@ class RecordingCheck:
         # Картинка бывает короче звука. Конец потерян, только если там не читается вообще ничего.
         last_ms = None if code else scan.missing_from()
         end_lost = last_ms is not None and not reaches(tools, path, last_ms, parts)
+        task.raise_if_stopped()
         # Диск отключили во время проверки: недочитанный конец записи — не повреждение.
         _require(path)
         if code != 0:

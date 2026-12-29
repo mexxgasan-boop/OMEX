@@ -392,6 +392,12 @@ def test_end_of_recording_is_found_every_time(samples: Samples):
     assert [reaches(samples.tools, path, 55_000) for _ in range(25)] == [True] * 25
 
 
+def test_failure_of_ffprobe_is_not_a_lost_end(samples: Samples, tmp_path: Path):
+    path = tmp_path / "не открывается.mp4"
+    path.write_bytes(b"x" * 10_000)
+    assert reaches(samples.tools, path, 1_000)
+
+
 def test_picture_without_sound_and_with_rare_key_frames_is_not_damage(samples: Samples):
     path = samples.video("без звука.mp4", *H264, "-g", "600", tracks=0, seconds=60)
     result = scan(samples, path)

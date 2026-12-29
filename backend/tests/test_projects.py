@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import itertools
 import shutil
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -483,3 +484,24 @@ def test_cancelled_check_continues_from_the_same_place(client: TestClient, conte
     assert resumed["status"] in (JobStatus.QUEUED, JobStatus.RUNNING)
     assert resumed["progress"] >= cancelled["progress"]
     assert checked(client, project["id"])["recording"]["damage"] == []
+
+
+def test_closing_during_the_last_step_does_not_invent_damage(
+    client: TestClient, context, samples: Samples, monkeypatch
+):
+    """Закрытие прервало FFprobe, пока он искал конец записи. Это не значит, что конца нет."""
+    searching = threading.Event()
+
+    def interrupted(*_: object) -> bool:
+        searching.set()
+        while context.jobs._open:
+            time.sleep(0.01)
+        return False
+
+    monkeypatch.setattr("mexedit.jobs.check.reaches", interrupted)
+    path = samples.video("без звука.mp4", *H264, "-g", "600", tracks=0, seconds=60)
+    project_id = add(client, path)["project"]["id"]
+    assert searching.wait(LIMIT_S)
+    context.jobs.stop()
+    project = client.get(f"/api/projects/{project_id}").json()
+    assert (project["check"]["status"], project["recording"]["damage"]) == ("queued", [])

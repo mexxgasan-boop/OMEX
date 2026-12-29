@@ -153,6 +153,25 @@ def test_nothing_is_done_twice(context: AppContext, make_queue, work: Work):
     assert work.steps[job_id] == list(range(100))
 
 
+def test_cancelled_job_can_be_continued_at_once(context: AppContext, make_queue, work: Work):
+    """Задача уже отменена, но её поток ещё не закончился."""
+    queue = make_queue()
+    change, job_id = queue._change, add_job(context)
+
+    def change_slowly(job_id: int, **values: object) -> None:
+        change(job_id, **values)
+        time.sleep(0.2 * (values["status"] is JobStatus.CANCELLED))
+
+    queue._change = change_slowly
+    queue.submit(job_id)
+    eventually(lambda: work.started == [job_id])
+    threading.Thread(target=queue.cancel, args=(job_id,)).start()
+    eventually(lambda: status(context, job_id) is JobStatus.CANCELLED)
+    queue.resume(job_id)
+    work.allowed.set()
+    eventually(lambda: status(context, job_id) is JobStatus.COMPLETED)
+
+
 def test_finished_job_can_be_repeated_from_the_start(context: AppContext, make_queue, work: Work):
     work.allowed.set()
     queue = make_queue()

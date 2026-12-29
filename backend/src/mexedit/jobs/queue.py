@@ -167,18 +167,19 @@ class JobQueue:
         except Exception:
             log.exception("Сбой задачи %s", task.job_id)
             status, error = JobStatus.FAILED, AppError("internal_error", "внутренняя ошибка")
-        try:
-            self._change(
-                task.job_id,
-                status=status,
-                progress=1.0 if status is JobStatus.COMPLETED else task.progress,
-                checkpoint=task.checkpoint,
-                finished_at=None if status is JobStatus.QUEUED else utcnow(),
-                error_code=error.code if error else None,
-                error_message=error.message if error else None,
-            )
-        finally:
-            with self._lock:
+        # Итог и место в очереди меняются вместе. Иначе задача уже отменена, а продолжить её ещё нельзя.
+        with self._lock:
+            try:
+                self._change(
+                    task.job_id,
+                    status=status,
+                    progress=1.0 if status is JobStatus.COMPLETED else task.progress,
+                    checkpoint=task.checkpoint,
+                    finished_at=None if status is JobStatus.QUEUED else utcnow(),
+                    error_code=error.code if error else None,
+                    error_message=error.message if error else None,
+                )
+            finally:
                 del self._running[task.job_id]
                 self._fill()
 
