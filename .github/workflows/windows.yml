@@ -55,8 +55,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        load: [quiet, busy]
-        copy: [1, 2, 3]
+        load: [busy]
+        copy: [1, 2, 3, 4]
     defaults:
       run:
         working-directory: backend
