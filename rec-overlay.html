@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>REC overlay</title>
+<style>
+  /* Настройки */
+  :root {
+    --red: #ff1e1e;
+    --line: #fff;
+    --margin: 5vmin;      /* отступ рамки от края */
+    --corner: 13vmin;     /* длина уголков */
+    --thick: .55vmin;     /* толщина линий */
+    --alert-size: 8vmin;  /* размер надписи по центру */
+    --blink: 1s;          /* период мигания надписи */
+  }
+  * { box-sizing: border-box; margin: 0; }
+  html, body { height: 100%; overflow: hidden; background: transparent; }
+  body { font-family: Inter, "Segoe UI", Arial, sans-serif; font-weight: 800; }
+  .c {
+    position: fixed; width: var(--corner); height: var(--corner);
+    border: 0 solid var(--line);
+    filter: drop-shadow(0 0 .35vmin rgba(0,0,0,.75));
+  }
+  .tl { top: var(--margin); left: var(--margin); border-width: var(--thick) 0 0 var(--thick); }
+  .tr { top: var(--margin); right: var(--margin); border-width: var(--thick) var(--thick) 0 0; }
+  .bl { bottom: var(--margin); left: var(--margin); border-width: 0 0 var(--thick) var(--thick); }
+  .br { bottom: var(--margin); right: var(--margin); border-width: 0 var(--thick) var(--thick) 0; }
+  .rec {
+    position: fixed; top: calc(var(--margin) + 3.5vmin); left: calc(var(--margin) + 4vmin);
+    display: flex; align-items: center; gap: 1.6vmin;
+    color: #fff; font-size: 5vmin; line-height: 1; letter-spacing: .06em;
+    text-shadow: 0 0 .6vmin rgba(0,0,0,.8);
+  }
+  .dot {
+    width: 3.8vmin; height: 3.8vmin; border-radius: 50%; background: var(--red);
+    box-shadow: 0 0 .6vmin rgba(0,0,0,.6);
+    animation: blink 2s linear infinite;
+  }
+  .alert {
+    position: fixed; inset: 0; display: grid; place-items: center; text-align: center;
+    padding: 0 calc(var(--margin) + 2vmin);
+    color: var(--red); font-size: var(--alert-size); line-height: 1.15;
+    letter-spacing: .03em; text-transform: uppercase;
+    text-shadow: 0 0 .5vmin rgba(0,0,0,.95), 0 0 1.6vmin rgba(0,0,0,.6);
+    animation: blink var(--blink) linear infinite;
+  }
+  @keyframes blink { 0%, 56% { opacity: 1 } 62%, 94% { opacity: 0 } 100% { opacity: 1 } }
+</style>
+</head>
+<body>
+  <i class="c tl"></i><i class="c tr"></i><i class="c bl"></i><i class="c br"></i>
+  <div class="rec"><span class="dot"></span>REC</div>
+  <div class="alert">Замечено движение</div>
+</body>
+</html>
